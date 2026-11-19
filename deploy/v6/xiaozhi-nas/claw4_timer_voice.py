@@ -62,6 +62,11 @@ def _clarify(message):
     return {"clarify": message}
 
 
+def _clean(query):
+    text = re.sub(r"[\s,，。！？!?、]+", "", query)
+    return re.sub(r"^(?:请帮我|请给我|帮我|请|给我)", "", text)
+
+
 def classify(query):
     """Return a timer_preview request, or None for unrelated speech.
 
@@ -69,10 +74,9 @@ def classify(query):
     """
     if not isinstance(query, str):
         return None
-    text = re.sub(r"[\s，。！？!?、]+", "", query)
+    text = _clean(query)
     if re.search(r"(?:不要|别|不想|不用|能不能|可以吗|怎么|如何|每天|每周|工作日|重复)", text):
         return None
-    text = re.sub(r"^(?:帮我|请|给我)", "", text)
     text = re.sub(r"^定(?:一个|个)?(?=明|今)", "设一个", text)
 
     # Control/status phrases are full matches to avoid stealing other requests.
@@ -102,11 +106,11 @@ def classify(query):
         r"(?:(?:设置|设)(?:一个|个)?)?(?P<day>明天|明早|明晚|今天|今晚)(?P<part>早上|上午|下午|晚上)?(?P<hour>[0-9零〇一二两三四五六七八九十]+)点(?:(?P<half>半)|(?P<minute>[0-9零〇一二两三四五六七八九十]+)分)?(?:钟)?(?:的)?(?:闹钟|叫我)",
         r"(?:设置|设)(?:一个|个)?(?P<day>明天|今天)(?P<part>早上|上午|下午|晚上)(?P<hour>[0-9零〇一二两三四五六七八九十]+)点(?:(?P<half>半)|(?P<minute>[0-9零〇一二两三四五六七八九十]+)分)?(?:钟)?(?:的)?闹钟",
     )
-    colon = re.fullmatch(r"(?:设置|设|定)(?:一个|个)?(?P<day>明天|明早|明晚|今天|今晚)(?P<part>早上|上午|下午|晚上)?(?P<hour>\d{1,2}):(?P<minute>\d{2})(?:的)?闹钟", text)
+    colon = re.fullmatch(r"(?:设置|设|定)(?:一个|个)?(?P<day>明天|明早|明晚|今天|今晚)(?P<part>早上|上午|下午|晚上)?(?P<hour>\d{1,2})[:：](?P<minute>\d{2})(?:的)?闹钟", text)
     if colon:
         day, part = colon.group("day"), colon.group("part")
         hour, minute = int(colon.group("hour")), int(colon.group("minute"))
-        if (day in ("明天", "今天") and not part) or not 0 <= hour <= 23 or not 0 <= minute <= 59:
+        if (day in ("明天", "今天") and not part and 1 <= hour <= 12) or not 0 <= hour <= 23 or not 0 <= minute <= 59:
             return _clarify("请说清楚闹钟的日期和时间。")
         if day in ("明早", "明晚", "今晚") and part and ((day == "明早") != (part in ("早上", "上午"))):
             return _clarify("闹钟的时段有冲突，请重新说。")
@@ -128,7 +132,7 @@ def classify(query):
         part = match.groupdict().get("part")
         if day in ("明早", "明晚", "今晚") and part and ((day == "明早") != (part in ("早上", "上午"))):
             return _clarify("闹钟的时段有冲突，请重新说。")
-        if day in ("明天", "今天") and not part:
+        if day in ("明天", "今天") and not part and hour is not None and 1 <= hour <= 12:
             return _clarify("请说明闹钟是早上还是晚上。")
         if hour is None or minute is None or not 0 <= hour <= 23 or not 0 <= minute <= 59:
             return _clarify("请说清楚闹钟的小时和分钟。")
@@ -192,7 +196,7 @@ class AlarmDialogue:
         if not isinstance(query, str):
             self.deadline = 0
             return None
-        text = re.sub(r"[\s，。！？!?、]+", "", query)
+        text = _clean(query)
         if re.fullmatch(r"(?:取消|算了|不用了|不设了)(?:闹钟)?", text) and self.deadline > now:
             self.deadline = 0
             return _clarify("好的，不设置闹钟。")
@@ -201,7 +205,8 @@ class AlarmDialogue:
             relative = self._relative(text)
             if relative is not None:
                 return relative
-            if re.fullmatch(r"(?:明天|明早|明晚|今天|今晚)(?:早上|上午|下午|晚上)?[0-9零〇一二两三四五六七八九十]+(?:点(?:半|[0-9零〇一二两三四五六七八九十]+分?)?|:[0-9]{2})", text):
+            if re.fullmatch(r"(?:明天|明早|明晚|今天|今晚)(?:早上|上午|下午|晚上)?[0-9零〇一二两三四五六七八九十]+(?:点(?:半|[0-9零〇一二两三四五六七八九十]+分?)?|[:：][0-9]{2})(?:的)?(?:闹钟)?", text):
+                text = re.sub(r"(?:的)?闹钟$", "", text)
                 return classify("设一个" + text + "的闹钟")
         if re.fullmatch(r"(?:(?:帮我|请|给我)?(?:设置|设|定)(?:一个|个)?)?[0-9零〇一二两三四五六七八九十百]+分钟后(?:的)?(?:闹钟|叫我)?", text) and not re.search(r"(?:闹钟|叫我)", text):
             return None
@@ -209,10 +214,15 @@ class AlarmDialogue:
         if relative is not None:
             return relative
         request = classify(query)
-        if re.fullmatch(r"(?:帮我|请|给我)?(?:设置|设|定)(?:一个|个)?闹钟", text):
+        if re.fullmatch(r"(?:设置|设|定)(?:一个|个)?闹钟", text):
             self.deadline = now + self.timeout
             return _clarify("请说闹钟是哪一天、早上还是晚上，以及几点几分。")
+        if isinstance(request, dict) and "clarify" in request and re.fullmatch(r"(?:设置|设|定).*(?:闹钟|叫我)", text):
+            self.deadline = now + self.timeout
         return request
+
+    def cancel(self):
+        self.deadline = 0
 
 
 def reply(request, result):
@@ -227,7 +237,9 @@ def reply(request, result):
         return "设备结果尚未确认，暂不能报告计时器状态。"
 
     if status == "busy":
-        if action in (4, 5):
+        if action == 4:
+            return "已有闹钟。请先取消旧闹钟，再设置新的。"
+        if action == 5:
             return "设备正在处理闹钟操作，请稍后再试。"
         if action == 0:
             seconds = result.get("remaining_seconds")

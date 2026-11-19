@@ -116,6 +116,17 @@ class AlarmDialogueTests(unittest.TestCase):
         self.assertIsNone(dialog.classify("明天早上七点半", now=16))
         self.assertEqual(dialog.classify("给我定个明早七点半的闹钟", now=17),
                          {"action": 4, "hour": 7, "minute": 30, "day_offset": 1})
+        self.assertEqual(dialog.classify("请帮我设置明天早上7：30的闹钟", now=18),
+                         {"action": 4, "hour": 7, "minute": 30, "day_offset": 1})
+        self.assertEqual(dialog.classify("设置明天19:30的闹钟", now=19),
+                         {"action": 4, "hour": 19, "minute": 30, "day_offset": 1})
+        self.assertEqual(dialog.classify("设置明天19点30分的闹钟", now=20),
+                         {"action": 4, "hour": 19, "minute": 30, "day_offset": 1})
+        self.assertEqual(dialog.classify("设置明天0点30分的闹钟", now=21),
+                         {"action": 4, "hour": 0, "minute": 30, "day_offset": 1})
+        self.assertIn("clarify", dialog.classify("设置明天七点的闹钟", now=22))
+        self.assertEqual(dialog.classify("明天早上七点的闹钟", now=23),
+                         {"action": 4, "hour": 7, "minute": 0, "day_offset": 1})
 
     def test_pending_expires_or_changes_topic(self):
         a, b = timer_voice.AlarmDialogue(), timer_voice.AlarmDialogue()
@@ -128,6 +139,9 @@ class AlarmDialogueTests(unittest.TestCase):
         a.classify("设置一个闹钟", now=50)
         self.assertIn("不设置", a.classify("算了", now=51)["clarify"])
         self.assertIsNone(a.classify("明早七点", now=52))
+        a.classify("设置一个闹钟", now=60)
+        a.cancel()  # Connection cancels this state when learning_request is recognized.
+        self.assertIsNone(a.classify("明早七点", now=61))
 
     def test_relative_alarm_ceil_and_rollover(self):
         tz = timezone(timedelta(hours=8))
@@ -151,6 +165,7 @@ class AlarmDialogueTests(unittest.TestCase):
         self.assertEqual(timer_voice.reply({"action": 4, "hour": 7, "minute": 0},
                                            {"status": "ok", "alarm_hour": 8, "alarm_minute": 0}),
                          "设备结果尚未确认，暂不能报告闹钟已设置。")
+        self.assertIn("先取消旧闹钟", timer_voice.reply({"action": 4}, {"status": "busy"}))
 
 
 if __name__ == "__main__":

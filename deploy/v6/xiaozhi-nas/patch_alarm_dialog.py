@@ -17,6 +17,8 @@ REPLACEMENTS = (
         "        timer_request = classify_timer(query) if depth == 0 and learning_request is None else None",
         "        if depth == 0 and not hasattr(self, '_claw4_alarm_dialogue'):\n"
         "            self._claw4_alarm_dialogue = AlarmDialogue()\n"
+        "        if learning_request is not None:\n"
+        "            self._claw4_alarm_dialogue.cancel()\n"
         "        timer_request = (self._claw4_alarm_dialogue.classify(query)\n"
         "                         if depth == 0 and learning_request is None else None)",
     ),
