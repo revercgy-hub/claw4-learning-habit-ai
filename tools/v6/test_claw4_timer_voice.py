@@ -1,4 +1,5 @@
 import importlib.util
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import unittest
 
@@ -104,6 +105,52 @@ class ReplyTests(unittest.TestCase):
         self.assertIn("尚未确认", timer_voice.reply({"action": 0}, {"status": "unexpected", "message": "OK"}))
         self.assertIn("没有正在运行", timer_voice.reply({"action": 6}, {"status": "inactive"}))
         self.assertIn("尚未确认", timer_voice.reply({"action": 4}, {"status": "ok", "alarm_hour": "7", "alarm_minute": 0}))
+
+
+class AlarmDialogueTests(unittest.TestCase):
+    def test_explicit_request_and_followup(self):
+        dialog = timer_voice.AlarmDialogue()
+        self.assertIn("clarify", dialog.classify("帮我设个闹钟", now=10))
+        self.assertEqual(dialog.classify("明天早上七点半", now=15),
+                         {"action": 4, "hour": 7, "minute": 30, "day_offset": 1})
+        self.assertIsNone(dialog.classify("明天早上七点半", now=16))
+        self.assertEqual(dialog.classify("给我定个明早七点半的闹钟", now=17),
+                         {"action": 4, "hour": 7, "minute": 30, "day_offset": 1})
+
+    def test_pending_expires_or_changes_topic(self):
+        a, b = timer_voice.AlarmDialogue(), timer_voice.AlarmDialogue()
+        a.classify("设置一个闹钟", now=10)
+        self.assertIsNone(b.classify("明早七点", now=12))
+        self.assertIsNone(a.classify("明早七点", now=36))
+        a.classify("设置一个闹钟", now=40)
+        self.assertIsNone(a.classify("今天学什么", now=41))
+        self.assertIsNone(a.classify("明早七点", now=42))
+        a.classify("设置一个闹钟", now=50)
+        self.assertIn("不设置", a.classify("算了", now=51)["clarify"])
+        self.assertIsNone(a.classify("明早七点", now=52))
+
+    def test_relative_alarm_ceil_and_rollover(self):
+        tz = timezone(timedelta(hours=8))
+        dialog = timer_voice.AlarmDialogue(clock=lambda: datetime(2026, 11, 19, 20, 24, 12, tzinfo=tz))
+        expected = {"action": 4, "hour": 20, "minute": 30, "day_offset": 0}
+        self.assertEqual(dialog.classify("设置一个闹钟，5分钟后响。"), expected)
+        self.assertEqual(dialog.classify("设置一个五分钟后的闹钟"), expected)
+        self.assertEqual(dialog.classify("五分钟后叫我"), expected)
+        self.assertIsNone(dialog.classify("五分钟后"))
+        dialog.classify("帮我设个闹钟", now=10)
+        self.assertEqual(dialog.classify("五分钟后", now=11), expected)
+        late = timer_voice.AlarmDialogue(clock=lambda: datetime(2026, 11, 19, 23, 59, 30, tzinfo=tz))
+        self.assertEqual(late.classify("定一个一分钟后的闹钟"),
+                         {"action": 4, "hour": 0, "minute": 1, "day_offset": 1})
+
+    def test_no_alarm_on_negation_question_recurrence(self):
+        dialog = timer_voice.AlarmDialogue()
+        for query in ("不要设置闹钟", "能不能设置闹钟", "每天早上七点叫我", "设置一个闹钟每天七点响", "设置一个一百二十一分钟后的闹钟"):
+            result = dialog.classify(query)
+            self.assertFalse(result and result.get("action") == 4, query)
+        self.assertEqual(timer_voice.reply({"action": 4, "hour": 7, "minute": 0},
+                                           {"status": "ok", "alarm_hour": 8, "alarm_minute": 0}),
+                         "设备结果尚未确认，暂不能报告闹钟已设置。")
 
 
 if __name__ == "__main__":

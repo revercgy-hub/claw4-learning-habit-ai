@@ -1,0 +1,7 @@
+ARG ACTIVE_BASE
+FROM ${ACTIVE_BASE}
+
+COPY claw4_timer_voice.py /opt/xiaozhi-esp32-server/core/utils/claw4_timer_voice.py
+COPY patch_alarm_dialog.py /tmp/patch_alarm_dialog.py
+RUN python /tmp/patch_alarm_dialog.py /opt/xiaozhi-esp32-server/core/connection.py \
+    && rm /tmp/patch_alarm_dialog.py
