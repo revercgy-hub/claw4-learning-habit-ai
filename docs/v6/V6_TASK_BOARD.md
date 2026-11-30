@@ -1,5 +1,11 @@
 # V6 唯一阶段看板
 
+## 2026-11-30 对话式闹钟追问
+
+核实 11-19 NAS 上线回执 `/vol2/1008/docker/xiaozhi-v6/alarm-dialog-20261119-01/rollout.json`，SHA-256 为 `7d698b3454dcfc5976b7197e6249c7c7fc15636fe0bc9b5682c277873e85ad87`。该回执绑定源码 `259ec8f` 和镜像 `sha256:17dace2e1a17c758a635ff2c7bc19288257accb7726d2d91444370008e6ae1f1`，记录隔离和正式实例各通过 5 个 WebSocket 合成轮次，覆盖相对时间、追问、设备拒绝和番茄钟。
+
+11-30 复现用户说“设置明天七点半的闹钟”后仅回答“晚上”，NAS 解析器返回空结果。修复 `bfbd9a0` 在当前连接的 25 秒追问窗口内保留时间，回复“晚上”产生次日 19:30 的请求。取消、换话题、超时或已使用后均清除上下文。主机验证命令 `py -3.14 -B -m unittest discover -s tools/v6 -p "test_*.py"` 通过 273/273，NAS 临时目录独立运行 `python3 -B tools/v6/test_claw4_timer_voice.py` 通过 14/14。此修复当前为 `HOST_VERIFIED / NAS_UNIT_VERIFIED`，新镜像部署和真人语音验证待完成。
+
 ## 2026-11-19 候选 14 语音启动自动恢复
 
 候选 `claw4-learning-v6-voice-recovery-20261119-14` 冻结源码 `e9eda2c93eed8c3d599e09cb25a5c313a919615f`。Sol 独立复审在 `347834e` 发现离线唤醒会关闭检测，成功恢复时仍处于待机，缺少重新启用检测的状态转换。修复提交在主线程成功初始化协议后恢复检测，并保留响铃与暂停对话的控制权。Sol 定向复审通过，V6 工具测试 267/267。ESP32-P4 整包构建通过，manifest SHA-256 `8f61a377a475f377ee0f4b269d31e412a8591a600c9d0ba596e6522fc3d4984e`，应用 4,985,440 字节，SHA-256 `14ca53fd25ef0c4552f0be80176b158ebafe0e0ae8dc98214d227abf3739bc10`。COM7 核对旧候选 13 后仅写入 ota_0，应用完整读回一致。分区表、启动选择区、唤醒模型取样及应用启动前 NVS 摘要写前写后一致。写入回执 SHA-256 `8bd39642b148cb39c7c21d76aa4515733e438f5b8ea7bf0ba01b8dbe5202ad47`。
