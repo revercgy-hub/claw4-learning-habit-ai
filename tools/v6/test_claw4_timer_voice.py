@@ -108,6 +108,27 @@ class ReplyTests(unittest.TestCase):
 
 
 class AlarmDialogueTests(unittest.TestCase):
+    def test_answer_only_the_requested_day_part(self):
+        dialog = timer_voice.AlarmDialogue()
+        dialog.classify("设置明天七点半的闹钟", now=10)
+        self.assertEqual(dialog.classify("晚上", now=11),
+                         {"action": 4, "hour": 19, "minute": 30, "day_offset": 1})
+        self.assertIsNone(dialog.classify("上午", now=12))
+        dialog.classify("设个闹钟", now=20)
+        dialog.classify("今天7：15", now=21)
+        self.assertEqual(dialog.classify("早上", now=22),
+                         {"action": 4, "hour": 7, "minute": 15, "day_offset": 0})
+
+    def test_day_part_cannot_reuse_invalid_or_stale_time(self):
+        for interrupt in ("算了", "今天学什么", None):
+            dialog = timer_voice.AlarmDialogue()
+            dialog.classify("明天七点叫我", now=10)
+            if interrupt is not None:
+                dialog.classify(interrupt, now=11)
+            self.assertIsNone(dialog.classify("晚上", now=35 if interrupt is None else 12))
+        dialog.classify("设明天7:88的闹钟", now=40)
+        self.assertIsNone(dialog.classify("晚上", now=41))
+
     def test_explicit_request_and_followup(self):
         dialog = timer_voice.AlarmDialogue()
         self.assertIn("clarify", dialog.classify("帮我设个闹钟", now=10))

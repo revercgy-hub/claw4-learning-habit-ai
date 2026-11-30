@@ -56,6 +56,7 @@ def _number(value):
 
 # ASR can transcribe the final homophone as 中. Use it only in full command patterns.
 _FOCUS_NAME = r"番茄[钟中]"
+_ASK_DAY_PART = "请说明闹钟是早上还是晚上。"
 
 
 def _clarify(message):
@@ -110,8 +111,10 @@ def classify(query):
     if colon:
         day, part = colon.group("day"), colon.group("part")
         hour, minute = int(colon.group("hour")), int(colon.group("minute"))
-        if (day in ("明天", "今天") and not part and 1 <= hour <= 12) or not 0 <= hour <= 23 or not 0 <= minute <= 59:
+        if not 0 <= hour <= 23 or not 0 <= minute <= 59:
             return _clarify("请说清楚闹钟的日期和时间。")
+        if day in ("明天", "今天") and not part and 1 <= hour <= 12:
+            return _clarify(_ASK_DAY_PART)
         if day in ("明早", "明晚", "今晚") and part and ((day == "明早") != (part in ("早上", "上午"))):
             return _clarify("闹钟的时段有冲突，请重新说。")
         if part in ("下午", "晚上") or day in ("明晚", "今晚"):
@@ -132,10 +135,10 @@ def classify(query):
         part = match.groupdict().get("part")
         if day in ("明早", "明晚", "今晚") and part and ((day == "明早") != (part in ("早上", "上午"))):
             return _clarify("闹钟的时段有冲突，请重新说。")
-        if day in ("明天", "今天") and not part and hour is not None and 1 <= hour <= 12:
-            return _clarify("请说明闹钟是早上还是晚上。")
         if hour is None or minute is None or not 0 <= hour <= 23 or not 0 <= minute <= 59:
             return _clarify("请说清楚闹钟的小时和分钟。")
+        if day in ("明天", "今天") and not part and 1 <= hour <= 12:
+            return _clarify(_ASK_DAY_PART)
         if part in ("下午", "晚上") or day == "明晚" or day == "今晚":
             if hour < 1 or hour > 12:
                 return _clarify("请说清楚闹钟的时间。")
@@ -162,6 +165,7 @@ class AlarmDialogue:
     def __init__(self, timeout=25, clock=None):
         self.timeout = timeout
         self.deadline = 0
+        self.pending_query = None
         self.clock = clock or (lambda: datetime.now(ZoneInfo("Asia/Shanghai")))
 
     def _relative(self, text):
@@ -194,20 +198,23 @@ class AlarmDialogue:
     def classify(self, query, now=None):
         now = time.monotonic() if now is None else now
         if not isinstance(query, str):
-            self.deadline = 0
+            self.cancel()
             return None
         text = _clean(query)
-        if re.fullmatch(r"(?:取消|算了|不用了|不设了)(?:闹钟)?", text) and self.deadline > now:
-            self.deadline = 0
-            return _clarify("好的，不设置闹钟。")
-        if self.deadline > now:
-            self.deadline = 0
+        pending = self.deadline > now
+        previous = self.pending_query
+        self.cancel()
+        if pending:
+            if re.fullmatch(r"(?:取消|算了|不用了|不设了)(?:闹钟)?", text):
+                return _clarify("好的，不设置闹钟。")
+            if previous and text in ("早上", "上午", "下午", "晚上"):
+                return classify(re.sub(r"今天|明天", lambda day: day.group() + text, previous, count=1))
             relative = self._relative(text)
             if relative is not None:
                 return relative
             if re.fullmatch(r"(?:明天|明早|明晚|今天|今晚)(?:早上|上午|下午|晚上)?[0-9零〇一二两三四五六七八九十]+(?:点(?:半|[0-9零〇一二两三四五六七八九十]+分?)?|[:：][0-9]{2})(?:的)?(?:闹钟)?", text):
                 text = re.sub(r"(?:的)?闹钟$", "", text)
-                return classify("设一个" + text + "的闹钟")
+                query = text = "设一个" + text + "的闹钟"
         if re.fullmatch(r"(?:(?:帮我|请|给我)?(?:设置|设|定)(?:一个|个)?)?[0-9零〇一二两三四五六七八九十百]+分钟后(?:的)?(?:闹钟|叫我)?", text) and not re.search(r"(?:闹钟|叫我)", text):
             return None
         relative = self._relative(text)
@@ -217,12 +224,16 @@ class AlarmDialogue:
         if re.fullmatch(r"(?:设置|设|定)(?:一个|个)?闹钟", text):
             self.deadline = now + self.timeout
             return _clarify("请说闹钟是哪一天、早上还是晚上，以及几点几分。")
-        if isinstance(request, dict) and "clarify" in request and re.fullmatch(r"(?:设置|设|定).*(?:闹钟|叫我)", text):
-            self.deadline = now + self.timeout
+        if request and "clarify" in request:
+            if request["clarify"] == _ASK_DAY_PART:
+                self.pending_query = text
+            if self.pending_query or re.fullmatch(r"(?:设置|设|定).*(?:闹钟|叫我)", text):
+                self.deadline = now + self.timeout
         return request
 
     def cancel(self):
         self.deadline = 0
+        self.pending_query = None
 
 
 def reply(request, result):
