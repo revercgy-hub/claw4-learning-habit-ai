@@ -164,6 +164,32 @@ class AlarmDialogueTests(unittest.TestCase):
         a.cancel()  # Connection cancels this state when learning_request is recognized.
         self.assertIsNone(a.classify("明早七点", now=61))
 
+    def test_spoken_minutes_and_missing_date(self):
+        dialog = timer_voice.AlarmDialogue()
+        expected = {"action": 4, "hour": 7, "minute": 40, "day_offset": 1}
+        for text in ("设置7点40的闹钟", "设置了7点40的闹钟。", "帮我定个七点四十的闹钟", "设置7:40的闹钟"):
+            with self.subTest(text=text):
+                self.assertIn("日期和时段", dialog.classify(text, now=1)["clarify"])
+                self.assertEqual(dialog.classify("明天早上", now=2), expected)
+                self.assertIsNone(dialog.classify("明天早上", now=3))
+        self.assertEqual(dialog.classify("明天早上七点四十叫我"), expected)
+        dialog.classify("设置个闹钟", now=10)
+        self.assertIn("日期和时段", dialog.classify("7点40", now=11)["clarify"])
+        self.assertIn("今天还是明天", dialog.classify("晚上", now=12)["clarify"])
+        self.assertEqual(dialog.classify("今天", now=13), dict(expected, hour=19, day_offset=0))
+
+    def test_partial_clock_never_schedules_without_confirmation(self):
+        dialog = timer_voice.AlarmDialogue()
+        dialog.classify("设置19:40的闹钟", now=0)
+        self.assertIsNone(dialog.classify("明天", now=26))
+        dialog.classify("设置七点四十的闹钟", now=30)
+        self.assertIn("不设置", dialog.classify("算了", now=31)["clarify"])
+        self.assertIsNone(dialog.classify("明早", now=32))
+        self.assertIsNone(dialog.classify("7点40", now=33))
+        for text in ("不要设七点四十的闹钟", "每天早上7点40叫我", "设置一个7点60的闹钟"):
+            result = dialog.classify(text)
+            self.assertFalse(result and result.get("action") == 4)
+
     def test_relative_alarm_ceil_and_rollover(self):
         tz = timezone(timedelta(hours=8))
         dialog = timer_voice.AlarmDialogue(clock=lambda: datetime(2026, 11, 19, 20, 24, 12, tzinfo=tz))

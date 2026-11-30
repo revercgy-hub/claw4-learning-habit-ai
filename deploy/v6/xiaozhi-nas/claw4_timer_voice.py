@@ -68,6 +68,39 @@ def _clean(query):
     return re.sub(r"^(?:请帮我|请给我|帮我|请|给我)", "", text)
 
 
+_ASK_DATE = "是今天还是明天的闹钟？"
+_ASK_DATE_AND_PART = "请说日期和时段，例如明天早上。"
+_DAY = r"明天|明早|明晚|今天|今晚"
+_PART = r"早上|上午|下午|晚上"
+_CLOCK_NUMBER = r"[0-9零〇一二两三四五六七八九十]+"
+_CLOCK = rf"(?P<hour>{_CLOCK_NUMBER})(?:点(?:(?P<half>半)|(?P<minute>{_CLOCK_NUMBER})分?)?(?:钟)?|[:：](?P<digital_minute>[0-9]{{2}}))"
+_CALENDAR = re.compile(
+    rf"(?:(?:设置|设|定)(?:一个|个|了)?)?(?P<day>{_DAY})?(?P<part>{_PART})?{_CLOCK}(?:的)?(?:闹钟|叫我)"
+)
+_QUALIFIER = re.compile(rf"(?P<day>{_DAY})?(?P<part>{_PART})?")
+
+
+def _calendar_request(clock, day, part):
+    hour = _number(clock["hour"])
+    minute = 30 if clock["half"] else _number(clock["minute"] or clock["digital_minute"] or "0")
+    if hour is None or minute is None or not 0 <= hour <= 23 or not 0 <= minute <= 59:
+        return _clarify("请说清楚闹钟的小时和分钟。")
+    morning = part in ("早上", "上午")
+    if day in ("明早", "明晚", "今晚") and part and (day == "明早") != morning:
+        return _clarify("闹钟的时段有冲突，请重新说。")
+    if part in ("下午", "晚上") or day in ("明晚", "今晚"):
+        if not 1 <= hour <= 12:
+            return _clarify("闹钟的时段有冲突，请重新说。")
+        hour = hour % 12 + 12
+    elif (morning or day == "明早") and hour > 12:
+        return _clarify("闹钟的时段有冲突，请重新说。")
+    if not day:
+        return _clarify(_ASK_DATE_AND_PART if not part and 1 <= hour <= 12 else _ASK_DATE)
+    if day in ("今天", "明天") and not part and 1 <= hour <= 12:
+        return _clarify(_ASK_DAY_PART)
+    return {"action": 4, "hour": hour, "minute": minute, "day_offset": int(day.startswith("明"))}
+
+
 def classify(query):
     """Return a timer_preview request, or None for unrelated speech.
 
@@ -102,52 +135,9 @@ def classify(query):
             return _clarify("番茄钟时长请说1到120分钟。")
         return {"action": 0, "minutes": minutes}
 
-    # Alarm time must state morning/evening/day part; no implicit AM/PM guesses.
-    alarm_patterns = (
-        r"(?:(?:设置|设)(?:一个|个)?)?(?P<day>明天|明早|明晚|今天|今晚)(?P<part>早上|上午|下午|晚上)?(?P<hour>[0-9零〇一二两三四五六七八九十]+)点(?:(?P<half>半)|(?P<minute>[0-9零〇一二两三四五六七八九十]+)分)?(?:钟)?(?:的)?(?:闹钟|叫我)",
-        r"(?:设置|设)(?:一个|个)?(?P<day>明天|今天)(?P<part>早上|上午|下午|晚上)(?P<hour>[0-9零〇一二两三四五六七八九十]+)点(?:(?P<half>半)|(?P<minute>[0-9零〇一二两三四五六七八九十]+)分)?(?:钟)?(?:的)?闹钟",
-    )
-    colon = re.fullmatch(r"(?:设置|设|定)(?:一个|个)?(?P<day>明天|明早|明晚|今天|今晚)(?P<part>早上|上午|下午|晚上)?(?P<hour>\d{1,2})[:：](?P<minute>\d{2})(?:的)?闹钟", text)
-    if colon:
-        day, part = colon.group("day"), colon.group("part")
-        hour, minute = int(colon.group("hour")), int(colon.group("minute"))
-        if not 0 <= hour <= 23 or not 0 <= minute <= 59:
-            return _clarify("请说清楚闹钟的日期和时间。")
-        if day in ("明天", "今天") and not part and 1 <= hour <= 12:
-            return _clarify(_ASK_DAY_PART)
-        if day in ("明早", "明晚", "今晚") and part and ((day == "明早") != (part in ("早上", "上午"))):
-            return _clarify("闹钟的时段有冲突，请重新说。")
-        if part in ("下午", "晚上") or day in ("明晚", "今晚"):
-            if not 1 <= hour <= 12:
-                return _clarify("闹钟的时段有冲突，请重新说。")
-            hour = hour % 12 + 12
-        elif part in ("早上", "上午") or day == "明早":
-            if hour > 12:
-                return _clarify("闹钟的时段有冲突，请重新说。")
-        return {"action": 4, "hour": hour, "minute": minute, "day_offset": int(day.startswith("明"))}
-    for pattern in alarm_patterns:
-        match = re.fullmatch(pattern, text)
-        if not match:
-            continue
-        day = match.group("day")
-        hour = _number(match.group("hour"))
-        minute = 30 if match.groupdict().get("half") else _number(match.group("minute") or "0")
-        part = match.groupdict().get("part")
-        if day in ("明早", "明晚", "今晚") and part and ((day == "明早") != (part in ("早上", "上午"))):
-            return _clarify("闹钟的时段有冲突，请重新说。")
-        if hour is None or minute is None or not 0 <= hour <= 23 or not 0 <= minute <= 59:
-            return _clarify("请说清楚闹钟的小时和分钟。")
-        if day in ("明天", "今天") and not part and 1 <= hour <= 12:
-            return _clarify(_ASK_DAY_PART)
-        if part in ("下午", "晚上") or day == "明晚" or day == "今晚":
-            if hour < 1 or hour > 12:
-                return _clarify("请说清楚闹钟的时间。")
-            hour = hour % 12 + (12 if part in ("下午", "晚上") or day in ("明晚", "今晚") else 0)
-        elif part in ("早上", "上午") or day == "明早":
-            if hour > 12:
-                return _clarify("闹钟的时段有冲突，请重新说。")
-        offset = 1 if day in ("明天", "明早", "明晚") else 0
-        return {"action": 4, "hour": hour, "minute": minute, "day_offset": offset}
+    clock = _CALENDAR.fullmatch(text)
+    if clock:
+        return _calendar_request(clock, clock["day"], clock["part"])
 
     # Recognized command stems with malformed/missing values need clarification.
     if re.fullmatch(rf"(?:开始|启动).*(?:{_FOCUS_NAME}|计时)", text):
@@ -165,7 +155,7 @@ class AlarmDialogue:
     def __init__(self, timeout=25, clock=None):
         self.timeout = timeout
         self.deadline = 0
-        self.pending_query = None
+        self.pending_clock = None
         self.clock = clock or (lambda: datetime.now(ZoneInfo("Asia/Shanghai")))
 
     def _relative(self, text):
@@ -202,19 +192,26 @@ class AlarmDialogue:
             return None
         text = _clean(query)
         pending = self.deadline > now
-        previous = self.pending_query
+        previous = self.pending_clock
         self.cancel()
         if pending:
             if re.fullmatch(r"(?:取消|算了|不用了|不设了)(?:闹钟)?", text):
                 return _clarify("好的，不设置闹钟。")
-            if previous and text in ("早上", "上午", "下午", "晚上"):
-                return classify(re.sub(r"今天|明天", lambda day: day.group() + text, previous, count=1))
+            qualifier = _QUALIFIER.fullmatch(text)
+            if previous and qualifier and text:
+                clock, day, part = previous
+                return self._calendar_turn(clock, qualifier["day"] or day, qualifier["part"] or part, now)
             relative = self._relative(text)
             if relative is not None:
                 return relative
-            if re.fullmatch(r"(?:明天|明早|明晚|今天|今晚)(?:早上|上午|下午|晚上)?[0-9零〇一二两三四五六七八九十]+(?:点(?:半|[0-9零〇一二两三四五六七八九十]+分?)?|[:：][0-9]{2})(?:的)?(?:闹钟)?", text):
-                text = re.sub(r"(?:的)?闹钟$", "", text)
-                query = text = "设一个" + text + "的闹钟"
+            # In a requested follow-up, the speaker can give just the clock time.
+            if not text.endswith(("闹钟", "叫我")):
+                clock = _CALENDAR.fullmatch(text + "的闹钟")
+                if clock:
+                    return self._calendar_turn(clock, clock["day"], clock["part"], now)
+        clock = _CALENDAR.fullmatch(text)
+        if clock:
+            return self._calendar_turn(clock, clock["day"], clock["part"], now)
         if re.fullmatch(r"(?:(?:帮我|请|给我)?(?:设置|设|定)(?:一个|个)?)?[0-9零〇一二两三四五六七八九十百]+分钟后(?:的)?(?:闹钟|叫我)?", text) and not re.search(r"(?:闹钟|叫我)", text):
             return None
         relative = self._relative(text)
@@ -225,15 +222,20 @@ class AlarmDialogue:
             self.deadline = now + self.timeout
             return _clarify("请说闹钟是哪一天、早上还是晚上，以及几点几分。")
         if request and "clarify" in request:
-            if request["clarify"] == _ASK_DAY_PART:
-                self.pending_query = text
-            if self.pending_query or re.fullmatch(r"(?:设置|设|定).*(?:闹钟|叫我)", text):
+            if re.fullmatch(r"(?:设置|设|定).*(?:闹钟|叫我)", text):
                 self.deadline = now + self.timeout
+        return request
+
+    def _calendar_turn(self, clock, day, part, now):
+        request = _calendar_request(clock, day, part)
+        if request.get("clarify") in (_ASK_DATE, _ASK_DATE_AND_PART, _ASK_DAY_PART):
+            self.pending_clock = (clock, day, part)
+            self.deadline = now + self.timeout
         return request
 
     def cancel(self):
         self.deadline = 0
-        self.pending_query = None
+        self.pending_clock = None
 
 
 def reply(request, result):
