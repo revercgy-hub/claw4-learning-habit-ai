@@ -603,10 +603,17 @@ def stage_timer_preview(destination):
     )
     for handler in ('HandleWakeWordDetectedEvent', 'HandleToggleChatEvent', 'HandleStartListeningEvent'):
         anchor = f'void Application::{handler}() {{'
+        offline_wake = (
+            '    if (!protocol_ && GetDeviceState() == kDeviceStateIdle) {\n'
+            '        Board::GetInstance().GetDisplay()->ShowNotification("语音服务暂不可用，正在重连");\n'
+            '        audio_service_.EnableWakeWordDetection(true);\n'
+            '        return;\n'
+            '    }\n'
+        ) if handler == 'HandleWakeWordDetectedEvent' else ''
         replace_once(app, anchor, anchor + '\n'
                      '#if CONFIG_CLAW4_TIMER_PREVIEW\n'
                      '    if (Claw4TimerPreviewIsRinging() || IsChatInterrupted()) return;\n'
-                     '#endif')
+                     + offline_wake + '#endif')
     replace_once(
         app, 'void Application::AbortSpeaking(AbortReason reason) {',
         """#if CONFIG_CLAW4_TIMER_PREVIEW
