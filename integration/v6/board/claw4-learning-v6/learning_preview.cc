@@ -309,18 +309,19 @@ void Refresh() {
 }
 
 void Handle(Tap tap) {
-  if (!runtime || Claw4TimerPreviewIsRinging()) return;
+  if (!runtime) return;
   auto& r = *runtime;
+  if (tap == Tap::Close) {
+    r.commands.cancelConfirmation();
+    r.confirming = r.voice_confirmation = false;
+    return;
+  }
+  if (Claw4TimerPreviewIsRinging()) return;
   if (r.paired) r.RefreshConnection();
-  if (tap == Tap::Open || tap == Tap::Close) {
+  if (tap == Tap::Open) {
     if (lvgl_port_lock(100)) {
-      if (tap == Tap::Open) Claw4PreviewOpen(PreviewPage::Learning);
-      else Claw4PreviewClose(PreviewPage::Learning);
+      Claw4PreviewOpen(PreviewPage::Learning);
       lvgl_port_unlock();
-    }
-    if (tap == Tap::Close) {
-      r.commands.cancelConfirmation();
-      r.confirming = r.voice_confirmation = false;
     }
   } else if (r.ready) {
     const auto& state = r.coordinator.state();
@@ -401,6 +402,8 @@ lv_obj_t* Button(lv_obj_t* parent, const char* title, Tap tap,
   lv_obj_center(Label(button, title, 0, 0, kInk, large));
   lv_obj_add_event_cb(button, [](lv_event_t* e) {
     const auto tap = static_cast<Tap>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+    // LVGL owns the display lock here. Hide the page before queuing business work.
+    if (tap == Tap::Close) Claw4PreviewClose(PreviewPage::Learning);
     Application::GetInstance().Schedule([tap] { Handle(tap); });
   }, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(tap)));
   return button;
@@ -412,7 +415,7 @@ void Claw4LearningPreviewSetup(lv_obj_t* parent) {
   if (panel || !lvgl_port_lock(1000)) return;
   auto* entry = Claw4UiShortcut(parent, 370, "学习", MATERIAL_SYMBOLS_EDIT_SQUARE, 0xE7F6EC, 0xBFE6D2);
   lv_obj_add_event_cb(entry, [](lv_event_t*) {
-    Application::GetInstance().Schedule([] { Handle(Tap::Open); });
+    Claw4PreviewOpen(PreviewPage::Learning);
   }, LV_EVENT_CLICKED, nullptr);
   panel = lv_obj_create(Claw4PreviewPanelHost());
   Surface(panel, kPaper, 32);
@@ -421,7 +424,7 @@ void Claw4LearningPreviewSetup(lv_obj_t* parent) {
   lv_obj_set_pos(Claw4UiAddIcon(panel, MATERIAL_SYMBOLS_EDIT_SQUARE, 0x326C5D), 28, 25);
   Label(panel, "学习时间", 74, 22, kInk, true);
   subtitle = Label(panel, "本地预览 · 示例任务", 29, 67, kMuted);
-  Button(panel, "关闭", Tap::Close, 526, 22, 94, 54, kLilac);
+  Button(panel, "关闭", Tap::Close, 488, 14, 132, 70, kLilac);
   task[0] = Button(panel, "数学热身", Tap::SelectFirst, 28, 111, 592, 60, kMint);
   task[1] = Button(panel, "阅读休息", Tap::SelectSecond, 28, 183, 592, 60, kWhite);
   for (auto* button : task) {
