@@ -584,7 +584,7 @@ def stage_timer_preview(destination):
         '#if CONFIG_CLAW4_TIMER_PREVIEW\n'
         '    bool PrepareTimerAlarmPlayback();\n'
         '    bool IsChatInterrupted() const { return chat_interrupted_.load(); }\n'
-        '    void RequestChatButton(bool resume);\n'
+        '    void RequestChatButton(bool listen);\n'
         '#endif',
     )
     replace_once(
@@ -610,14 +610,19 @@ def stage_timer_preview(destination):
     replace_once(
         app, 'void Application::AbortSpeaking(AbortReason reason) {',
         """#if CONFIG_CLAW4_TIMER_PREVIEW
-void Application::RequestChatButton(bool resume) {
-    Schedule([this, resume]() {
+void Application::RequestChatButton(bool listen) {
+    Schedule([this, listen]() {
         if (Claw4TimerPreviewIsRinging()) return;
         const auto state = GetDeviceState();
-        if (resume) {
-            if (!IsChatInterrupted() || state != kDeviceStateIdle || !protocol_) return;
+        if (listen) {
+            if (state != kDeviceStateIdle) return;
+            if (!protocol_) {
+                Board::GetInstance().GetDisplay()->ShowNotification("语音服务暂不可用，正在重连");
+                return;
+            }
             if (SetDeviceState(kDeviceStateConnecting)) {
-                ESP_LOGI(TAG, "CHAT_BUTTON resume requested");
+                if (IsChatInterrupted()) ESP_LOGI(TAG, "CHAT_BUTTON resume requested");
+                else ESP_LOGI(TAG, "CHAT_BUTTON start requested");
                 Schedule([this]() { ContinueOpenAudioChannel(GetDefaultListeningMode()); });
             }
             return;

@@ -53,7 +53,7 @@ class Claw4Display final : public LcdDisplay {
     lv_obj_t* chat_button_ = nullptr;
     lv_obj_t* chat_button_label_ = nullptr;
     lv_obj_t* chat_button_icon_ = nullptr;
-    enum class ChatButtonMode { Hidden, Interrupt, Continue };
+    enum class ChatButtonMode { Hidden, Start, Interrupt, Continue };
     ChatButtonMode chat_button_mode_ = ChatButtonMode::Hidden;
 
     static ChatButtonMode CurrentChatButtonMode() {
@@ -62,8 +62,8 @@ class Claw4Display final : public LcdDisplay {
         const auto state = app.GetDeviceState();
         if (state == kDeviceStateListening || state == kDeviceStateSpeaking)
             return ChatButtonMode::Interrupt;
-        if (state == kDeviceStateIdle && app.IsChatInterrupted())
-            return ChatButtonMode::Continue;
+        if (state == kDeviceStateIdle)
+            return app.IsChatInterrupted() ? ChatButtonMode::Continue : ChatButtonMode::Start;
         return ChatButtonMode::Hidden;
     }
     void UpdateChatButton() {
@@ -74,10 +74,12 @@ class Claw4Display final : public LcdDisplay {
             if (mode == ChatButtonMode::Hidden) {
                 lv_obj_add_flag(chat_button_, LV_OBJ_FLAG_HIDDEN);
             } else {
-                const bool resume = mode == ChatButtonMode::Continue;
-                lv_label_set_text(chat_button_label_, resume ? "继续听我说" : "打断对话");
-                lv_label_set_text(chat_button_icon_, resume ? MATERIAL_SYMBOLS_MIC : MATERIAL_SYMBOLS_STOP);
-                ChatColor(chat_button_, resume ? 0x2E6D5D : 0x75485E);
+                const bool interrupt = mode == ChatButtonMode::Interrupt;
+                const char* label = mode == ChatButtonMode::Start ? "开始对话" :
+                                    interrupt ? "打断对话" : "继续听我说";
+                lv_label_set_text(chat_button_label_, label);
+                lv_label_set_text(chat_button_icon_, interrupt ? MATERIAL_SYMBOLS_STOP : MATERIAL_SYMBOLS_MIC);
+                ChatColor(chat_button_, interrupt ? 0x75485E : 0x2E6D5D);
                 lv_obj_remove_flag(chat_button_, LV_OBJ_FLAG_HIDDEN);
             }
         }
@@ -162,7 +164,7 @@ class Claw4Display final : public LcdDisplay {
                 const auto* display = static_cast<Claw4Display*>(lv_event_get_user_data(event));
                 if (display->chat_button_mode_ != ChatButtonMode::Hidden)
                     Application::GetInstance().RequestChatButton(
-                        display->chat_button_mode_ == ChatButtonMode::Continue);
+                        display->chat_button_mode_ != ChatButtonMode::Interrupt);
             }, LV_EVENT_CLICKED, this);
             chat_button_label_ = lv_label_create(chat_button_);
             lv_obj_set_style_text_color(chat_button_label_, lv_color_white(), LV_PART_MAIN);
