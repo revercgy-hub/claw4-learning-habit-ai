@@ -27,6 +27,7 @@ voice = load("claw4_learning_voice")
 timer = load("claw4_timer_voice")
 lookup = load("patch_live_lookup")
 timer_patch = load("patch_timer_preview")
+alarm_patch = load("patch_alarm_dialog")
 
 
 class SentenceType(Enum):
@@ -55,7 +56,7 @@ class RouteTests(unittest.TestCase):
             resolve_claw4_learning_pairing=lambda: None,
         )
 
-    def install(self, answer=None):
+    def install(self, answer=None, timer_answer=None):
         source = (
             lookup.IMPORT + "class ConnectionHandler:\n"
             "    async def handle_connection(self, ws):\n"
@@ -104,11 +105,13 @@ class RouteTests(unittest.TestCase):
             self.assertIn(b"asr_final=asr_final", receiver.read_bytes())
             self.assertIn(b"asr_final=True", asr.read_bytes())
             self.assertIn(b"self.resolve_claw4_learning_pairing = pairing_resolver(self)", path.read_bytes())
+            with patch.object(alarm_patch, "EXPECTED_SHA256", hashlib.sha256(path.read_bytes()).hexdigest()):
+                alarm_patch.patch(path)
             cls = next(node for node in ast.parse(path.read_bytes()).body if isinstance(node, ast.ClassDef))
         namespace = dict(
-            uuid=uuid, classify_learning=voice.classify, classify_timer=timer.classify,
+            uuid=uuid, classify_learning=voice.classify, AlarmDialogue=timer.AlarmDialogue,
             classify_live_lookup=lambda query: query if query == "今天的新闻" else None,
-            answer_live_lookup=lambda _: "新闻结果", resolve_timer_reply=lambda *_: "计时器结果",
+            answer_live_lookup=lambda _: "新闻结果", resolve_timer_reply=timer_answer or (lambda *_: "计时器结果"),
             resolve_learning_reply=answer if answer else self.dispatch, TAG="test",
             TTSMessageDTO=SimpleNamespace, Message=SimpleNamespace,
             SentenceType=SentenceType, ContentType=ContentType,
@@ -132,6 +135,24 @@ class RouteTests(unittest.TestCase):
                          [SentenceType.FIRST, SentenceType.MIDDLE, SentenceType.LAST])
         self.assertEqual({item.sentence_id for item in items}, {self.conn.sentence_id})
         self.assertIn("点确认", items[1].content_detail)
+
+    def test_alarm_followup_and_learning_interruption(self):
+        requests = []
+
+        def timer_answer(conn, request, turn):
+            requests.append(request)
+            return request.get("clarify", "计时器结果")
+
+        chat = self.install(timer_answer=timer_answer)
+        chat(self.conn, "设置明天七点半的闹钟", asr_final=True)
+        chat(self.conn, "晚上", asr_final=True)
+        self.assertIn("clarify", requests[0])
+        self.assertEqual(requests[1], {"action": 4, "day_offset": 1, "hour": 19, "minute": 30})
+        chat(self.conn, "设置明天七点半的闹钟", asr_final=True)
+        chat(self.conn, "完成当前任务", asr_final=True)
+        self.assertEqual(chat(self.conn, "晚上", asr_final=True), "ordinary-chat")
+        self.assertEqual(self.dispatched, ["COMPLETE_REQUEST"])
+        self.assertEqual(len(requests), 3)
 
     def test_normal_chat_timer_news_and_recursive_turns(self):
         chat = self.install()
