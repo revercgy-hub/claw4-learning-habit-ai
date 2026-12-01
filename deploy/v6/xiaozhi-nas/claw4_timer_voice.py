@@ -167,7 +167,8 @@ class AlarmDialogue:
             return self._relative(f"{minutes}分钟后闹钟") if minutes is not None else _clarify("请说1到120分钟后的闹钟。")
         match = re.fullmatch(
             r"(?:(?:帮我|请|给我)?(?:设置|设|定)(?:一个|个)?)?"
-            r"(?P<minutes>[0-9零〇一二两三四五六七八九十百]+)分钟后(?:的)?(?:闹钟|叫我)?", text)
+            r"(?P<minutes>[0-9零〇一二两三四五六七八九十百]+)分钟"
+            r"(?:后(?:的)?(?:闹钟|叫我)?|的{0,2}闹钟)", text)
         if not match:
             match = re.fullmatch(
                 r"闹钟(?:设置|设|定)?在(?P<minutes>[0-9零〇一二两三四五六七八九十百]+)分钟后", text)
