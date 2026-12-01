@@ -208,12 +208,13 @@ class AlarmDialogueTests(unittest.TestCase):
         tz = timezone(timedelta(hours=8))
         dialog = timer_voice.AlarmDialogue(clock=lambda: datetime(2026, 12, 1, 23, 59, 30, tzinfo=tz))
         expected = {"action": 4, "hour": 0, "minute": 1, "day_offset": 1}
-        for query in ("设置一个1分钟的的闹钟", "设置一个一分钟的闹钟。", "帮我定个1分钟闹钟"):
+        for query in ("设置一个1分钟的的闹钟", "设置一个一分钟的闹钟。", "帮我定个1分钟闹钟",
+                      "设置一个一分钟的等闹钟"):
             with self.subTest(query=query):
                 self.assertEqual(dialog.classify(query), expected)
         for query in ("设置一个0分钟的闹钟", "设置一个121分钟的的闹钟"):
             self.assertIn("clarify", dialog.classify(query))
-        for query in ("一分钟", "不要设置一个一分钟的闹钟", "一分钟的闹钟响了", "每天设置一个一分钟的闹钟"):
+        for query in ("一分钟", "不要设置一个一分钟的闹钟", "一分钟的闹钟响了", "一分钟等闹钟", "每天设置一个一分钟的闹钟"):
             self.assertIsNone(dialog.classify(query))
 
     def test_no_alarm_on_negation_question_recurrence(self):
