@@ -7,7 +7,8 @@ import build_device
 from build_device import (BOARD_RELATIVE, expected_local_component_lock,
                           WIFI_NVS_ERASE_ANCHOR, WIFI_NVS_FAIL_CLOSED,
                           ensure_m1_wifi_nvs_guard, patched_wifi_manager_source,
-                          sync_board, verify_component_lock)
+                          pin_m1_local_component_lock, sync_board,
+                          verify_component_lock)
 from baseline import ROOT
 from stage_device import NVS_FAIL_CLOSED
 
@@ -69,6 +70,20 @@ class SyncBoardTests(unittest.TestCase):
             actual.write_text(changed, encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'component lock drift'):
                 verify_component_lock(self.source, expected, local_override=True)
+
+    def test_m1_first_override_configuration_keeps_reviewed_dependencies(self):
+        expected = ROOT / 'integration/v6/idf61-components.lock'
+        lock = self.source / 'dependencies.lock'
+        manifest_hash = 'b' * 64
+        reviewed = expected_local_component_lock(expected.read_text(encoding='utf-8'), manifest_hash)
+        resolved = reviewed.replace('version: 0.7.0', 'version: 0.8.0', 1)
+        self.assertNotEqual(resolved, reviewed)
+        lock.write_text(resolved, encoding='utf-8')
+
+        pin_m1_local_component_lock(self.source, expected)
+
+        self.assertEqual(lock.read_text(encoding='utf-8'), reviewed)
+        verify_component_lock(self.source, expected, local_override=True)
 
     def test_wifi_nvs_patch_exact_and_anchor_drift(self):
         original = ('void Initialize() {\n' + WIFI_NVS_ERASE_ANCHOR +

@@ -120,6 +120,22 @@ def expected_local_component_lock(reviewed, manifest_hash):
     return reviewed
 
 
+def component_manifest_hash(lock_text):
+    match = re.search(r'^manifest_hash: ([0-9a-f]{64})$', lock_text, re.M)
+    if match is None:
+        raise ValueError('M1 component lock manifest hash missing')
+    return match.group(1)
+
+
+def pin_m1_local_component_lock(source, expected):
+    lock = source / 'dependencies.lock'
+    resolved = lock.read_text(encoding='utf-8')
+    reviewed = expected_local_component_lock(expected.read_text(encoding='utf-8'),
+                                             component_manifest_hash(resolved))
+    if resolved != reviewed:
+        lock.write_bytes(reviewed.encode('utf-8'))
+
+
 def verify_component_lock(source, expected, local_override=False):
     """Allow only IDF's exact lock rewrite for the reviewed local Wi-Fi override."""
     actual = source / 'dependencies.lock'
@@ -128,10 +144,7 @@ def verify_component_lock(source, expected, local_override=False):
     reviewed = expected.read_text(encoding='utf-8')
     actual_text = actual.read_text(encoding='utf-8')
     if local_override:
-        actual_manifest = re.search(r'^manifest_hash: ([0-9a-f]{64})$', actual_text, re.M)
-        if actual_manifest is None:
-            raise ValueError('M1 component lock manifest hash missing')
-        reviewed = expected_local_component_lock(reviewed, actual_manifest.group(1))
+        reviewed = expected_local_component_lock(reviewed, component_manifest_hash(actual_text))
     if actual_text != reviewed:
         raise ValueError('M1 component lock drift; candidate build is not eligible')
 
@@ -210,10 +223,16 @@ if __name__ == '__main__':
         # Initial upstream build resolves/downloads the pinned managed package.
         # Only the rebuilt local override is eligible for candidate freezing.
         prepare(args.source.resolve())
+        idf_command = [sys.executable, str(args.idf.resolve() / 'tools/idf.py')]
         if args.variant == 'm1':
             ensure_m1_wifi_nvs_guard(args.source.resolve(), apply=True)
-        result = subprocess.run([sys.executable, str(args.idf.resolve() / 'tools/idf.py'),
-                                 'reconfigure', 'build'], cwd=args.source, env=env)
+            # The override changes the manifest hash and may re-resolve registry ranges.
+            # Keep the new manifest hash and restore the reviewed versions before building.
+            configured = subprocess.run(idf_command + ['reconfigure'], cwd=args.source, env=env)
+            if configured.returncode:
+                sys.exit(configured.returncode)
+            pin_m1_local_component_lock(args.source.resolve(), expected_lock)
+        result = subprocess.run(idf_command + ['reconfigure', 'build'], cwd=args.source, env=env)
         if args.variant == 'm1':
             verify_m1_endpoint_sources(args.source.resolve())
             verify_component_lock(args.source.resolve(), expected_lock, local_override=True)
