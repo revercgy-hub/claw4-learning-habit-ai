@@ -2,6 +2,7 @@
 
 #ifdef CLAW4_LEARNING_PREVIEW
 #include "application.h"
+#include "accelerator_lvgl_view.h"
 #include "application/learning_voice_commands.h"
 #include "assets/lang_config.h"
 #include "learning_today.h"
@@ -81,6 +82,9 @@ struct Runtime {
   domain::DomainReducer reducer;
   application::AppCoordinator coordinator{storage, reducer, {.allow_baseline_rebase = false}};
   application::LearningVoiceCommands commands{coordinator, reminders};
+  accelerator::AcceleratorSession accel;
+  bool show_accelerator = true;
+  int64_t next_accel_poll_ms = 0;
   domain::TaskId selection{"math"};
   domain::SessionId cue_session;
   bool ready = false, confirming = false, cue_played = false;
@@ -111,6 +115,8 @@ struct Runtime {
          }));
     ready = presence != metalio::NvsOutboxStorage::StateReadStatus::Error && snapshot_owned &&
             coordinator.prepareAfterBoot(clock.monotonicMs());
+    accel.setConfigured(paired);
+    show_accelerator = paired;
     if (ready && !paired && presence == metalio::NvsOutboxStorage::StateReadStatus::Missing) {
       domain::Task math;
       math.task_id = {"math"};
@@ -215,11 +221,12 @@ struct Runtime {
   }
 };
 
-enum class Tap { Open, Close, SelectFirst, SelectSecond, StartPause, Finish, Confirm, Cancel, Next };
+enum class Tap { Open, Close, SelectFirst, SelectSecond, StartPause, Finish, Confirm, Cancel, Next, ShowAccelerator };
 std::unique_ptr<Runtime> runtime;
 std::atomic<bool> refresh_pending{false};
-lv_obj_t *panel, *counter, *progress, *state_label, *feedback_label, *subtitle;
-lv_obj_t *primary, *finish, *confirm, *cancel, *next_tasks, *task[2];
+lv_obj_t *host_panel, *panel, *counter, *progress, *state_label, *feedback_label, *subtitle;
+lv_obj_t *primary, *finish, *confirm, *cancel, *next_tasks, *accel_switch_btn, *task[2];
+v6::AcceleratorLvglWidgets accel_widgets;
 std::size_t task_page = 0;
 
 void Show(lv_obj_t* obj, bool show) {
@@ -240,9 +247,40 @@ void Color(lv_obj_t* obj, uint32_t color) {
   if (!lv_color_eq(lv_obj_get_style_bg_color(obj, LV_PART_MAIN), value))
     lv_obj_set_style_bg_color(obj, value, LV_PART_MAIN);
 }
+void DispatchAcceleratorSpec(Runtime& r, std::optional<accelerator::AsyncRequestSpec> spec) {
+  if (!spec.has_value()) return;
+  if (!r.paired || !r.worker_started || !v6::QueueAcceleratorRequest(*spec)) {
+    const accelerator::ApiOutcome err{
+        r.paired ? accelerator::ErrorKind::Network
+                 : accelerator::ErrorKind::Unauthorized,
+        r.paired ? 0 : 401,
+        r.paired ? "学习连接正忙，请稍后刷新" : "设备未绑定学习档案"};
+    std::optional<accelerator::AsyncRequestSpec> unused;
+    if (spec->kind == accelerator::AsyncOpKind::FetchToday) {
+      r.accel.completeToday(spec->seq, err, nullptr);
+    } else if (spec->kind == accelerator::AsyncOpKind::FetchCard ||
+               spec->kind == accelerator::AsyncOpKind::FetchQuestion) {
+      r.accel.completeLesson(spec->seq, err, nullptr);
+    } else {
+      r.accel.completeWrite(spec->seq, err, nullptr, unused);
+    }
+  }
+}
+
 void Refresh() {
   auto& r = *runtime;
   if (r.paired) r.RefreshConnection();
+  r.accel.setAlarmActive(Claw4TimerPreviewIsRinging());
+  if (r.paired && r.worker_started && r.show_accelerator &&
+      r.clock.monotonicMs() >= r.next_accel_poll_ms) {
+    r.next_accel_poll_ms = r.clock.monotonicMs() + 30'000;
+    if (!r.accel.summary().has_value() && !r.accel.busy() &&
+        r.accel.errorKind() == accelerator::ErrorKind::None) {
+      DispatchAcceleratorSpec(r, r.accel.openToday());
+    } else {
+      DispatchAcceleratorSpec(r, r.accel.pollBackgroundSummary());
+    }
+  }
   r.TickUpload();
   const auto& state = r.coordinator.state();
   ui::ViewState view;
@@ -267,7 +305,15 @@ void Refresh() {
     r.feedback = "确认已过期";
   }
   if (!lvgl_port_lock(100)) return;
-  Text(subtitle, r.paired ? "已连接学习" : "本地预览 · 示例任务");
+  const bool force_focus_confirm = r.confirming || focus.has_session;
+  const bool showing_accel = r.show_accelerator && !force_focus_confirm;
+  Show(accel_widgets.root, showing_accel);
+  Show(panel, !showing_accel);
+  Show(accel_switch_btn, r.paired && !r.confirming);
+  if (showing_accel) {
+    v6::RenderAcceleratorLvglView(accel_widgets, r.accel, true);
+  }
+  Text(subtitle, r.paired ? "已连接学习 · 专注计时" : "本地预览 · 示例任务");
   Text(counter, focus.has_session ? focus.countdown_text.c_str() : "--:--");
   const bool current_today = !r.paired || (now && r.Today(*now));
   const auto shown_count = current_today ? state.tasks.size() : 0;
@@ -323,6 +369,11 @@ void Handle(Tap tap) {
       Claw4PreviewOpen(PreviewPage::Learning);
       lvgl_port_unlock();
     }
+  } else if (tap == Tap::ShowAccelerator) {
+    r.show_accelerator = true;
+    if (r.paired && !r.accel.summary().has_value() && !r.accel.busy()) {
+      DispatchAcceleratorSpec(r, r.accel.openToday());
+    }
   } else if (r.ready) {
     const auto& state = r.coordinator.state();
     const auto now = Claw4TimerPreviewTrustedTime();
@@ -375,6 +426,136 @@ void Handle(Tap tap) {
   Refresh();
 }
 
+void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
+  if (!runtime) return;
+  auto& r = *runtime;
+  if (act == v6::AcceleratorUiAction::CloseLearningPanel) {
+    r.commands.cancelConfirmation();
+    r.confirming = r.voice_confirmation = false;
+    return;
+  }
+  if (Claw4TimerPreviewIsRinging()) return;
+  if (act == v6::AcceleratorUiAction::SwitchToFocusTasks) {
+    r.show_accelerator = false;
+    Refresh();
+    return;
+  }
+  std::optional<accelerator::AsyncRequestSpec> spec;
+  using Act = v6::AcceleratorUiAction;
+  switch (act) {
+    case Act::BackToHome:
+      spec = r.accel.openToday();
+      break;
+    case Act::Refresh:
+      if ((r.accel.mode() == accelerator::ScreenMode::Cards &&
+           !r.accel.currentCard().has_value() &&
+           r.accel.errorKind() == accelerator::ErrorKind::None) ||
+          (r.accel.mode() == accelerator::ScreenMode::Questions &&
+           !r.accel.currentQuestion().has_value() &&
+           r.accel.errorKind() == accelerator::ErrorKind::None)) {
+        spec = r.accel.openToday();
+      } else {
+        spec = r.accel.refreshCurrent();
+      }
+      break;
+    case Act::OpenCards:
+      spec = r.accel.openCards(r.accel.subjectFilter());
+      break;
+    case Act::OpenQuestions:
+      spec = r.accel.openQuestions(r.accel.subjectFilter());
+      break;
+    case Act::OpenCheckin:
+      spec = r.accel.openCheckin();
+      break;
+    case Act::SubjectAll:
+      spec = r.accel.selectSubject("");
+      break;
+    case Act::SubjectPrev:
+      spec = r.accel.selectSubject(v6::StepSubjectFilter(r.accel, -1));
+      break;
+    case Act::SubjectNext:
+      spec = r.accel.selectSubject(v6::StepSubjectFilter(r.accel, 1));
+      break;
+    case Act::FlipCard:
+      r.accel.flipCard();
+      break;
+    case Act::RateAgain:
+      spec = r.accel.rateCard(accelerator::CardRating::Again);
+      break;
+    case Act::RateHard:
+      spec = r.accel.rateCard(accelerator::CardRating::Hard);
+      break;
+    case Act::RateGood:
+      spec = r.accel.rateCard(accelerator::CardRating::Good);
+      break;
+    case Act::RateEasy:
+      spec = r.accel.rateCard(accelerator::CardRating::Easy);
+      break;
+    case Act::Option0:
+      r.accel.chooseOption(0);
+      break;
+    case Act::Option1:
+      r.accel.chooseOption(1);
+      break;
+    case Act::Option2:
+      r.accel.chooseOption(2);
+      break;
+    case Act::Option3:
+      r.accel.chooseOption(3);
+      break;
+    case Act::SubmitOrNextQuestion:
+      spec = r.accel.submitOrNextQuestion();
+      break;
+    case Act::PromptOffline0:
+    case Act::PromptOffline1:
+    case Act::PromptOffline2: {
+      const std::size_t idx = static_cast<std::size_t>(act) -
+                              static_cast<std::size_t>(Act::PromptOffline0);
+      if (r.accel.summary().has_value() &&
+          idx < r.accel.summary()->offline.size()) {
+        r.accel.promptCheckin(r.accel.summary()->offline[idx].id);
+      }
+      break;
+    }
+    case Act::ConfirmCheckinDefault:
+      spec = r.accel.confirmCheckin(accelerator::MathCheckinMode::None);
+      break;
+    case Act::ConfirmCheckinMathNormal:
+      spec = r.accel.confirmCheckin(accelerator::MathCheckinMode::Normal);
+      break;
+    case Act::ConfirmCheckinMathHard:
+      spec = r.accel.confirmCheckin(accelerator::MathCheckinMode::Hard);
+      break;
+    case Act::CancelCheckinPrompt:
+      r.accel.cancelCheckinPrompt();
+      break;
+    case Act::SwitchToFocusTasks:
+    case Act::CloseLearningPanel:
+      break;
+  }
+  DispatchAcceleratorSpec(r, std::move(spec));
+  Refresh();
+}
+
+void HandleAcceleratorComplete(v6::AcceleratorAsyncResult res) {
+  if (!runtime) return;
+  auto& r = *runtime;
+  std::optional<accelerator::AsyncRequestSpec> follow_up;
+  if (res.kind == accelerator::AsyncOpKind::FetchToday) {
+    r.accel.completeToday(res.seq, res.outcome,
+                          res.summary ? &*res.summary : nullptr);
+  } else if (res.kind == accelerator::AsyncOpKind::FetchCard ||
+             res.kind == accelerator::AsyncOpKind::FetchQuestion) {
+    r.accel.completeLesson(res.seq, res.outcome,
+                           res.lesson ? &*res.lesson : nullptr);
+  } else {
+    r.accel.completeWrite(res.seq, res.outcome,
+                          res.write_res ? &*res.write_res : nullptr, follow_up);
+  }
+  DispatchAcceleratorSpec(r, std::move(follow_up));
+  Refresh();
+}
+
 void Surface(lv_obj_t* obj, uint32_t color, int radius) {
   lv_obj_set_style_bg_color(obj, lv_color_hex(color), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
@@ -412,18 +593,36 @@ lv_obj_t* Button(lv_obj_t* parent, const char* title, Tap tap,
 
 void Claw4LearningPreviewSetup(lv_obj_t* parent) {
   Claw4LearningPairingBegin();
-  if (panel || !lvgl_port_lock(1000)) return;
+  if (host_panel || !lvgl_port_lock(1000)) return;
   auto* entry = Claw4UiShortcut(parent, 370, "学习", MATERIAL_SYMBOLS_EDIT_SQUARE, 0xE7F6EC, 0xBFE6D2);
   lv_obj_add_event_cb(entry, [](lv_event_t*) {
     Claw4PreviewOpen(PreviewPage::Learning);
   }, LV_EVENT_CLICKED, nullptr);
-  panel = lv_obj_create(Claw4PreviewPanelHost());
+
+  host_panel = lv_obj_create(Claw4PreviewPanelHost());
+  lv_obj_remove_style_all(host_panel);
+  lv_obj_set_size(host_panel, 720, 720);
+  lv_obj_center(host_panel);
+  lv_obj_remove_flag(host_panel, LV_OBJ_FLAG_SCROLLABLE);
+
+  v6::BuildAcceleratorLvglView(
+      host_panel, accel_widgets,
+      {[](v6::AcceleratorUiAction act) {
+        if (act == v6::AcceleratorUiAction::CloseLearningPanel) {
+          Claw4PreviewClose(PreviewPage::Learning);
+        }
+        Application::GetInstance().Schedule([act] { HandleAcceleratorAction(act); });
+      }},
+      [](lv_obj_t* lbl, int scale) { Claw4UiSetTextSize(lbl, scale); });
+
+  panel = lv_obj_create(host_panel);
   Surface(panel, kPaper, 32);
   lv_obj_set_size(panel, 648, 566);
   lv_obj_center(panel);
   lv_obj_set_pos(Claw4UiAddIcon(panel, MATERIAL_SYMBOLS_EDIT_SQUARE, 0x326C5D), 28, 25);
   Label(panel, "学习时间", 74, 22, kInk, true);
   subtitle = Label(panel, "本地预览 · 示例任务", 29, 67, kMuted);
+  accel_switch_btn = Button(panel, "题卡打卡", Tap::ShowAccelerator, 356, 14, 122, 70, kMint);
   Button(panel, "关闭", Tap::Close, 488, 14, 132, 70, kLilac);
   task[0] = Button(panel, "数学热身", Tap::SelectFirst, 28, 111, 592, 60, kMint);
   task[1] = Button(panel, "阅读休息", Tap::SelectSecond, 28, 183, 592, 60, kWhite);
@@ -457,7 +656,7 @@ void Claw4LearningPreviewSetup(lv_obj_t* parent) {
   finish = Button(panel, "完成任务", Tap::Finish, 332, 483, 288, 62, kWhite, true);
   confirm = Button(panel, "确认完成", Tap::Confirm, 28, 483, 288, 62, kMint, true);
   cancel = Button(panel, "继续学习", Tap::Cancel, 332, 483, 288, 62, kWhite, true);
-  Claw4PreviewRegister(PreviewPage::Learning, panel);
+  Claw4PreviewRegister(PreviewPage::Learning, host_panel);
   lv_timer_create([](lv_timer_t*) {
     if (refresh_pending.exchange(true)) return;
     Application::GetInstance().Schedule([] {
@@ -469,6 +668,8 @@ void Claw4LearningPreviewSetup(lv_obj_t* parent) {
             runtime->ApplyToday(std::move(update));
           }, [](application::SyncRequestEnvelope sent, sync::SyncClient::Response result) {
             runtime->UploadFinished(std::move(sent), std::move(result));
+          }, [](v6::AcceleratorAsyncResult accel_result) {
+            HandleAcceleratorComplete(std::move(accel_result));
           });
           if (!r.worker_started) r.feedback = "任务同步暂不可用";
           v6::RegisterLearningVoiceTool(r.commands, v6::CreateLearningVoiceSigner(std::move(r.pairing.device_secret)),

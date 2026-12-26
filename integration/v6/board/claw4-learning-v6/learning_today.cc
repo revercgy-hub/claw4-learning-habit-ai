@@ -18,6 +18,7 @@
 #include <freertos/task.h>
 
 #include "application.h"
+#include "accelerator/accelerator_client.h"
 #include "backend_http_time.h"
 #include "learning_today_retry.h"
 #include "learning_voice_mcp.h"
@@ -35,7 +36,7 @@ bool UsesLanCa(std::string_view url) {
 }
 #endif
 
-constexpr size_t kMaxBody = 16 * 1024;
+constexpr size_t kMaxBody = 32 * 1024;
 struct ClockHeaders {
   std::array<char, 29> date{};
   bool has_date = false;
@@ -140,12 +141,14 @@ class TodayTransport final : public sync::HttpTransport {
 class Worker {
  public:
   Worker(sync::ProvisionedBackendConfig config, std::function<void(LearningTodayUpdate)> apply,
-         LearningUploadResult uploaded)
-      : config(std::move(config)), apply(std::move(apply)), uploaded(std::move(uploaded)) {}
+         LearningUploadResult uploaded, AcceleratorResultCallback accel_done)
+      : config(std::move(config)), apply(std::move(apply)), uploaded(std::move(uploaded)),
+        accel_done(std::move(accel_done)) {}
 
   TaskHandle_t task = nullptr;
   std::mutex mailbox_mutex;
   std::optional<application::SyncRequestEnvelope> mailbox;
+  std::optional<accelerator::AsyncRequestSpec> accel_mailbox;
 
   void Run();
 
@@ -153,6 +156,7 @@ class Worker {
   sync::ProvisionedBackendConfig config;
   std::function<void(LearningTodayUpdate)> apply;
   LearningUploadResult uploaded;
+  AcceleratorResultCallback accel_done;
 
   void PublishAuthorizationLost() {
     Application::GetInstance().Schedule([apply = apply] { apply({}); });
@@ -162,6 +166,10 @@ class Worker {
 void Worker::Run() {
   TodayTransport transport;
   sync::BackendClient client(transport, config.base_url, 4000);
+  accelerator::AcceleratorClient accel_client(
+      transport, config.base_url,
+      accelerator::AcceleratorClient::FamilyBackendRoutePrefix(config.child_id),
+      4000);
   auto sign = CreateLearningVoiceSigner(std::move(config.device_secret));
   const auto authenticate = [&](sync::SyncErrorClass& error) {
     sync::wire::AuthResponse auth;
@@ -169,6 +177,77 @@ void Worker::Run() {
         client.authenticate(config.device_id, [&](const auto& device, const auto& id, const auto& nonce) {
           return sign(device + "|" + id + "|" + nonce);
         }, auth, error);
+  };
+  const auto execute_accel = [&](const accelerator::AsyncRequestSpec& req) {
+    AcceleratorAsyncResult res;
+    res.seq = req.seq;
+    res.kind = req.kind;
+    sync::SyncErrorClass auth_err{};
+    if (!authenticate(auth_err)) {
+      res.outcome = {auth_err == sync::SyncErrorClass::Auth
+                         ? accelerator::ErrorKind::Unauthorized
+                         : accelerator::ErrorKind::Network,
+                     auth_err == sync::SyncErrorClass::Auth ? 401 : 0,
+                     auth_err == sync::SyncErrorClass::Auth
+                         ? "设备未绑定学习档案"
+                         : "网络连接失败，请检查网络后刷新"};
+      return res;
+    }
+    accel_client.setBearerToken(client.accessToken());
+    const auto run_once = [&]() -> accelerator::ApiOutcome {
+      switch (req.kind) {
+        case accelerator::AsyncOpKind::FetchToday: {
+          accelerator::SummarySnapshot s;
+          auto out = accel_client.fetchToday(s);
+          if (out.ok()) res.summary = std::move(s);
+          return out;
+        }
+        case accelerator::AsyncOpKind::FetchCard: {
+          accelerator::LessonResponse l;
+          auto out = accel_client.fetchCard(req.subject, l);
+          if (out.ok()) res.lesson = std::move(l);
+          return out;
+        }
+        case accelerator::AsyncOpKind::FetchQuestion: {
+          accelerator::LessonResponse l;
+          auto out = accel_client.fetchQuestion(req.subject, l);
+          if (out.ok()) res.lesson = std::move(l);
+          return out;
+        }
+        case accelerator::AsyncOpKind::SubmitCardReview: {
+          accelerator::WriteResponse w;
+          auto out = accel_client.submitCardReview(req.version, req.item_id, req.rating, w);
+          if (out.ok()) res.write_res = std::move(w);
+          return out;
+        }
+        case accelerator::AsyncOpKind::SubmitAnswer: {
+          accelerator::WriteResponse w;
+          auto out = accel_client.submitAnswer(req.version, req.item_id, req.choice, w);
+          if (out.ok()) res.write_res = std::move(w);
+          return out;
+        }
+        case accelerator::AsyncOpKind::SubmitCheckin: {
+          accelerator::WriteResponse w;
+          auto out = accel_client.submitCheckin(req.version, req.item_id, req.math_mode, w);
+          if (out.ok()) res.write_res = std::move(w);
+          return out;
+        }
+        case accelerator::AsyncOpKind::None:
+          break;
+      }
+      return {accelerator::ErrorKind::Protocol, 0, "未知学习操作"};
+    };
+    res.outcome = run_once();
+    // If the short-lived device token expired, clear and re-auth once (safe for
+    // 401 since upstream never mutated state on an unauthorized call).
+    if (res.outcome.error == accelerator::ErrorKind::Unauthorized) {
+      client.clearAuth();
+      if (authenticate(auth_err)) {
+        accel_client.setBearerToken(client.accessToken());
+        res.outcome = run_once();
+      }
+    }
+    return res;
   };
   int64_t next_today_ms = 0;
 #ifdef CLAW4_LEARNING_LAN_CA
@@ -178,9 +257,18 @@ void Worker::Run() {
   LearningTodayRetry retry;
   for (;;) {
     std::optional<application::SyncRequestEnvelope> upload;
+    std::optional<accelerator::AsyncRequestSpec> accel_req;
     {
       std::lock_guard lock(mailbox_mutex);
       upload.swap(mailbox);
+      accel_req.swap(accel_mailbox);
+    }
+    if (accel_req && accel_done) {
+      auto accel_res = execute_accel(*accel_req);
+      Application::GetInstance().Schedule(
+          [cb = accel_done, result = std::move(accel_res)]() mutable {
+            cb(std::move(result));
+          });
     }
     if (upload) {
       sync::SyncClient::Response response;
@@ -255,16 +343,17 @@ bool LearningTodayMatches(const sync::wire::TodayResponse& today, const domain::
 
 bool StartLearningTodayWorker(sync::ProvisionedBackendConfig config,
                               std::function<void(LearningTodayUpdate)> apply,
-                              LearningUploadResult uploaded) {
+                              LearningUploadResult uploaded,
+                              AcceleratorResultCallback accel_done) {
   if (worker || !apply || !uploaded || !config.complete() || config.device_secret.size() < 32 ||
       !config.base_url.starts_with("https://") ||
       config.base_url.find_first_of("@?#\\\r\n\t ") != std::string::npos ||
       config.child_id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") !=
           std::string::npos) return false;
-  worker = new Worker(std::move(config), std::move(apply), std::move(uploaded));
+  worker = new Worker(std::move(config), std::move(apply), std::move(uploaded), std::move(accel_done));
   if (xTaskCreate([](void* argument) {
         static_cast<Worker*>(argument)->Run();
-      }, "claw4_today", 8192, worker, 2, &worker->task) == pdPASS) return true;
+      }, "claw4_today", 10240, worker, 2, &worker->task) == pdPASS) return true;
   delete worker;
   worker = nullptr;
   return false;
@@ -276,6 +365,18 @@ bool QueueLearningUpload(application::SyncRequestEnvelope envelope) {
     std::lock_guard lock(worker->mailbox_mutex);
     if (worker->mailbox) return false;
     worker->mailbox = std::move(envelope);
+  }
+  xTaskNotifyGive(worker->task);
+  return true;
+}
+
+bool QueueAcceleratorRequest(accelerator::AsyncRequestSpec request) {
+  if (!worker || request.kind == accelerator::AsyncOpKind::None) return false;
+  {
+    std::lock_guard lock(worker->mailbox_mutex);
+    // Single latest user request slot; AcceleratorSession already enforces
+    // single-flight foreground requests and discards stale sequence IDs.
+    worker->accel_mailbox = std::move(request);
   }
   xTaskNotifyGive(worker->task);
   return true;

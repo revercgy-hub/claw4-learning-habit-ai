@@ -763,6 +763,8 @@ LEARNING_PREVIEW_CORE = (
     'application/learning_voice_exchange.cpp',
     'learning_domain/reducer.cpp', 'sync/outbox_core.cpp', 'sync/backend_client.cpp',
     'sync/wire_codec.cpp', 'ui/presenters.cpp',
+    'accelerator/accelerator_text.cpp', 'accelerator/accelerator_codec.cpp',
+    'accelerator/accelerator_client.cpp', 'accelerator/accelerator_session.cpp',
 )
 LEARNING_PREVIEW_ADAPTER = (
     'device/core/outbox_codec.cpp', 'device/core/outbox_codec.h',
