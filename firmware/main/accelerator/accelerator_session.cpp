@@ -1,0 +1,428 @@
+#include "accelerator/accelerator_session.h"
+
+#include <utility>
+
+namespace claw4::accelerator {
+
+void AcceleratorSession::setConfigured(bool configured) {
+  configured_ = configured;
+  if (!configured_) {
+    busy_ = false;
+    active_seq_ = 0;
+    background_seq_ = 0;
+    active_op_ = AsyncOpKind::None;
+    error_kind_ = ErrorKind::Unauthorized;
+    error_message_ = "设备未绑定学习档案";
+  }
+}
+
+void AcceleratorSession::setAlarmActive(bool ringing) {
+  alarm_active_ = ringing;
+  // Note: deliberately preserves mode_, card_, card_flipped_, question_,
+  // selected_choice_, answer_result_, and item_version_ so dismissing the alarm
+  // restores the exact study context without re-submitting anything.
+}
+
+AsyncRequestSpec AcceleratorSession::IssueRequest(AsyncOpKind kind,
+                                                  bool background) {
+  AsyncRequestSpec spec;
+  spec.seq = next_seq_++;
+  spec.kind = kind;
+  spec.background = background;
+  spec.subject = subject_filter_;
+  if (background) {
+    background_seq_ = spec.seq;
+  } else {
+    busy_ = true;
+    active_seq_ = spec.seq;
+    active_op_ = kind;
+    // Invalidate any in-flight background poll so it cannot race foreground work.
+    background_seq_ = 0;
+    ClearError();
+  }
+  return spec;
+}
+
+void AcceleratorSession::ClearError() {
+  error_kind_ = ErrorKind::None;
+  error_message_.clear();
+  write_uncertain_ = false;
+}
+
+void AcceleratorSession::ApplyFailure(const ApiOutcome& outcome) {
+  error_kind_ = outcome.error;
+  error_message_ = outcome.message;
+  write_uncertain_ = (outcome.error == ErrorKind::NetworkUncertain);
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::openToday() {
+  if (alarm_active_) return std::nullopt;
+  // Explicit back/home navigation supersedes any late in-flight request, EXCEPT
+  // we do not allow bypassing an in-flight POST write while it is on the wire.
+  if (busy_ && (active_op_ == AsyncOpKind::SubmitCardReview ||
+                active_op_ == AsyncOpKind::SubmitAnswer ||
+                active_op_ == AsyncOpKind::SubmitCheckin)) {
+    return std::nullopt;
+  }
+  mode_ = ScreenMode::Today;
+  checkin_dialog_task_.clear();
+  card_.reset();
+  question_.reset();
+  answer_result_.reset();
+  selected_choice_.reset();
+  card_flipped_ = false;
+  item_version_ = {};
+  if (!configured_) {
+    error_kind_ = ErrorKind::Unauthorized;
+    error_message_ = "设备未绑定学习档案";
+    return std::nullopt;
+  }
+  return IssueRequest(AsyncOpKind::FetchToday);
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::openCards(
+    const std::string& subject) {
+  if (alarm_active_ || busy_) return std::nullopt;
+  if (!configured_) {
+    error_kind_ = ErrorKind::Unauthorized;
+    error_message_ = "设备未绑定学习档案";
+    return std::nullopt;
+  }
+  mode_ = ScreenMode::Cards;
+  subject_filter_ = subject;
+  checkin_dialog_task_.clear();
+  card_.reset();
+  question_.reset();
+  answer_result_.reset();
+  selected_choice_.reset();
+  card_flipped_ = false;
+  item_version_ = {};
+  return IssueRequest(AsyncOpKind::FetchCard);
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::openQuestions(
+    const std::string& subject) {
+  if (alarm_active_ || busy_) return std::nullopt;
+  if (!configured_) {
+    error_kind_ = ErrorKind::Unauthorized;
+    error_message_ = "设备未绑定学习档案";
+    return std::nullopt;
+  }
+  mode_ = ScreenMode::Questions;
+  subject_filter_ = subject;
+  checkin_dialog_task_.clear();
+  card_.reset();
+  question_.reset();
+  answer_result_.reset();
+  selected_choice_.reset();
+  card_flipped_ = false;
+  item_version_ = {};
+  return IssueRequest(AsyncOpKind::FetchQuestion);
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::openCheckin() {
+  if (alarm_active_ || busy_) return std::nullopt;
+  if (!configured_) {
+    error_kind_ = ErrorKind::Unauthorized;
+    error_message_ = "设备未绑定学习档案";
+    return std::nullopt;
+  }
+  mode_ = ScreenMode::Checkin;
+  checkin_dialog_task_.clear();
+  card_.reset();
+  question_.reset();
+  answer_result_.reset();
+  selected_choice_.reset();
+  card_flipped_ = false;
+  item_version_ = {};
+  return IssueRequest(AsyncOpKind::FetchToday);
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::refreshCurrent() {
+  if (alarm_active_ || busy_) return std::nullopt;
+  if (!configured_) {
+    error_kind_ = ErrorKind::Unauthorized;
+    error_message_ = "设备未绑定学习档案";
+    return std::nullopt;
+  }
+  checkin_dialog_task_.clear();
+  if (mode_ == ScreenMode::Cards) {
+    card_.reset();
+    card_flipped_ = false;
+    item_version_ = {};
+    return IssueRequest(AsyncOpKind::FetchCard);
+  }
+  if (mode_ == ScreenMode::Questions) {
+    question_.reset();
+    answer_result_.reset();
+    selected_choice_.reset();
+    item_version_ = {};
+    return IssueRequest(AsyncOpKind::FetchQuestion);
+  }
+  return IssueRequest(AsyncOpKind::FetchToday);
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::pollBackgroundSummary() {
+  if (alarm_active_ || busy_ || !configured_ || write_uncertain_ ||
+      error_kind_ != ErrorKind::None || !checkin_dialog_task_.empty()) {
+    return std::nullopt;
+  }
+  if (mode_ != ScreenMode::Today && mode_ != ScreenMode::Checkin) {
+    // Never background-refresh on Cards/Questions where an unsubmitted item
+    // holds a specific `{student, revision, today}`.
+    return std::nullopt;
+  }
+  if (background_seq_ != 0) return std::nullopt;
+  return IssueRequest(AsyncOpKind::FetchToday, true);
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::selectSubject(
+    const std::string& subject) {
+  if (alarm_active_ || busy_ || !configured_) return std::nullopt;
+  if (mode_ == ScreenMode::Cards) {
+    subject_filter_ = subject;
+    card_.reset();
+    card_flipped_ = false;
+    item_version_ = {};
+    return IssueRequest(AsyncOpKind::FetchCard);
+  }
+  if (mode_ == ScreenMode::Questions) {
+    // Do not switch subject while showing answer explanation unless user acts,
+    // or allow switching cleanly to fetch a new question in that subject.
+    subject_filter_ = subject;
+    question_.reset();
+    answer_result_.reset();
+    selected_choice_.reset();
+    item_version_ = {};
+    return IssueRequest(AsyncOpKind::FetchQuestion);
+  }
+  return std::nullopt;
+}
+
+bool AcceleratorSession::flipCard() {
+  if (alarm_active_ || busy_ || write_uncertain_ || mode_ != ScreenMode::Cards ||
+      !card_.has_value() || card_->formula_unsupported) {
+    return false;
+  }
+  card_flipped_ = true;
+  return true;
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::rateCard(
+    CardRating rating) {
+  if (alarm_active_ || busy_ || write_uncertain_ || mode_ != ScreenMode::Cards ||
+      !card_.has_value() || !card_flipped_ || card_->formula_unsupported ||
+      !item_version_.valid()) {
+    return std::nullopt;
+  }
+  auto spec = IssueRequest(AsyncOpKind::SubmitCardReview);
+  spec.version = item_version_;
+  spec.item_id = card_->id;
+  spec.rating = rating;
+  return spec;
+}
+
+bool AcceleratorSession::chooseOption(int index) {
+  if (alarm_active_ || busy_ || write_uncertain_ ||
+      mode_ != ScreenMode::Questions || !question_.has_value() ||
+      answer_result_.has_value() || question_->formula_unsupported) {
+    return false;
+  }
+  if (index < 0 ||
+      static_cast<std::size_t>(index) >= question_->options.size()) {
+    return false;
+  }
+  selected_choice_ = index;
+  return true;
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::submitOrNextQuestion() {
+  if (alarm_active_ || busy_ || write_uncertain_ ||
+      mode_ != ScreenMode::Questions || !question_.has_value()) {
+    return std::nullopt;
+  }
+  // If answer explanation is already displayed (or formula was unsupported so
+  // user tapped "换一题/刷新"), fetch the next question.
+  if (answer_result_.has_value() || question_->formula_unsupported) {
+    question_.reset();
+    answer_result_.reset();
+    selected_choice_.reset();
+    item_version_ = {};
+    return IssueRequest(AsyncOpKind::FetchQuestion);
+  }
+  if (!selected_choice_.has_value() || !item_version_.valid()) {
+    return std::nullopt;
+  }
+  auto spec = IssueRequest(AsyncOpKind::SubmitAnswer);
+  spec.version = item_version_;
+  spec.item_id = question_->id;
+  spec.choice = *selected_choice_;
+  return spec;
+}
+
+bool AcceleratorSession::promptCheckin(const std::string& task_id) {
+  if (alarm_active_ || busy_ || write_uncertain_ ||
+      mode_ != ScreenMode::Checkin || !summary_.has_value() ||
+      summary_->task_count <= 2) {
+    return false;
+  }
+  bool known = false;
+  for (const auto& t : summary_->offline) {
+    if (t.id == task_id) {
+      known = true;
+      break;
+    }
+  }
+  if (!known) return false;
+
+  const auto it = summary_->counts.offline.find(task_id);
+  if (it != summary_->counts.offline.end() &&
+      (it->second.status == OfflineStatus::Pending ||
+       it->second.status == OfflineStatus::Confirmed)) {
+    return false;
+  }
+  checkin_dialog_task_ = task_id;
+  return true;
+}
+
+void AcceleratorSession::cancelCheckinPrompt() {
+  if (alarm_active_ || busy_) return;
+  checkin_dialog_task_.clear();
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::confirmCheckin(
+    MathCheckinMode mode) {
+  if (alarm_active_ || busy_ || write_uncertain_ ||
+      mode_ != ScreenMode::Checkin || checkin_dialog_task_.empty() ||
+      !summary_.has_value()) {
+    return std::nullopt;
+  }
+  if (checkin_dialog_task_ == "math") {
+    if (mode != MathCheckinMode::Normal && mode != MathCheckinMode::Hard) {
+      return std::nullopt;
+    }
+  } else if (mode != MathCheckinMode::None) {
+    return std::nullopt;
+  }
+
+  auto spec = IssueRequest(AsyncOpKind::SubmitCheckin);
+  spec.version = summary_->version();
+  spec.item_id = checkin_dialog_task_;
+  spec.math_mode = mode;
+  return spec;
+}
+
+bool AcceleratorSession::completeToday(uint64_t seq, const ApiOutcome& outcome,
+                                       const SummarySnapshot* snapshot) {
+  if (seq == background_seq_ && background_seq_ != 0) {
+    background_seq_ = 0;
+    // Background poll only updates summary when still on Today/Checkin and no
+    // active foreground item holds an unsubmitted version.
+    if ((mode_ == ScreenMode::Today || mode_ == ScreenMode::Checkin) &&
+        !busy_ && !item_version_.valid() && outcome.ok() && snapshot) {
+      summary_ = *snapshot;
+    }
+    return true;
+  }
+
+  if (!busy_ || seq != active_seq_ || active_op_ != AsyncOpKind::FetchToday) {
+    return false;
+  }
+  busy_ = false;
+  active_seq_ = 0;
+  active_op_ = AsyncOpKind::None;
+
+  if (!outcome.ok() || !snapshot) {
+    ApplyFailure(outcome.ok()
+                     ? ApiOutcome{ErrorKind::Protocol, 0, "学习进度为空"}
+                     : outcome);
+    return true;
+  }
+  ClearError();
+  summary_ = *snapshot;
+  return true;
+}
+
+bool AcceleratorSession::completeLesson(uint64_t seq, const ApiOutcome& outcome,
+                                        const LessonResponse* lesson) {
+  if (!busy_ || seq != active_seq_ ||
+      (active_op_ != AsyncOpKind::FetchCard &&
+       active_op_ != AsyncOpKind::FetchQuestion)) {
+    return false;
+  }
+  const auto op = active_op_;
+  busy_ = false;
+  active_seq_ = 0;
+  active_op_ = AsyncOpKind::None;
+
+  if (!outcome.ok() || !lesson) {
+    ApplyFailure(outcome.ok() ? ApiOutcome{ErrorKind::Protocol, 0, "学习内容为空"}
+                              : outcome);
+    return true;
+  }
+  ClearError();
+  summary_ = lesson->summary;
+  subjects_ = lesson->subjects;
+  card_flipped_ = false;
+  selected_choice_.reset();
+  answer_result_.reset();
+
+  if (op == AsyncOpKind::FetchCard && mode_ == ScreenMode::Cards) {
+    card_ = lesson->card;
+    question_.reset();
+    item_version_ = card_.has_value() ? lesson->summary.version() : ItemVersion{};
+  } else if (op == AsyncOpKind::FetchQuestion &&
+             mode_ == ScreenMode::Questions) {
+    question_ = lesson->question;
+    card_.reset();
+    item_version_ =
+        question_.has_value() ? lesson->summary.version() : ItemVersion{};
+  }
+  return true;
+}
+
+bool AcceleratorSession::completeWrite(
+    uint64_t seq, const ApiOutcome& outcome, const WriteResponse* write_res,
+    std::optional<AsyncRequestSpec>& follow_up) {
+  follow_up.reset();
+  if (!busy_ || seq != active_seq_ ||
+      (active_op_ != AsyncOpKind::SubmitCardReview &&
+       active_op_ != AsyncOpKind::SubmitAnswer &&
+       active_op_ != AsyncOpKind::SubmitCheckin)) {
+    return false;
+  }
+  const auto op = active_op_;
+  busy_ = false;
+  active_seq_ = 0;
+  active_op_ = AsyncOpKind::None;
+
+  if (!outcome.ok() || !write_res) {
+    // IMPORTANT: Keep current card/question/checkin context on screen and NEVER
+    // swap in a new revision to auto-replay. If `NetworkUncertain`, `write_uncertain_`
+    // blocks further submit until the user explicitly refreshes to verify.
+    ApplyFailure(outcome.ok() ? ApiOutcome{ErrorKind::Protocol, 0, "提交响应为空"}
+                              : outcome);
+    return true;
+  }
+
+  ClearError();
+  summary_ = write_res->summary;
+  // Consume the item version immediately so the same revision can never be reused.
+  item_version_ = {};
+
+  if (op == AsyncOpKind::SubmitCardReview) {
+    card_.reset();
+    card_flipped_ = false;
+    if (mode_ == ScreenMode::Cards) {
+      // Contract: "收到成功响应再取下一张"
+      follow_up = IssueRequest(AsyncOpKind::FetchCard);
+    }
+  } else if (op == AsyncOpKind::SubmitAnswer) {
+    answer_result_ = write_res->result;
+  } else if (op == AsyncOpKind::SubmitCheckin) {
+    checkin_dialog_task_.clear();
+  }
+  return true;
+}
+
+}  // namespace claw4::accelerator

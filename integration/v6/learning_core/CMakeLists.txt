@@ -20,7 +20,11 @@ add_library(claw4_learning_core STATIC
     "${CORE}/interaction/interaction_arbiter.cpp"
     "${CORE}/time/time_authority.cpp"
     "${CORE}/reminder/reminder_core.cpp"
-    "${CORE}/ui/presenters.cpp")
+    "${CORE}/ui/presenters.cpp"
+    "${CORE}/accelerator/accelerator_text.cpp"
+    "${CORE}/accelerator/accelerator_codec.cpp"
+    "${CORE}/accelerator/accelerator_client.cpp"
+    "${CORE}/accelerator/accelerator_session.cpp")
 target_compile_features(claw4_learning_core PUBLIC cxx_std_17)
 target_include_directories(claw4_learning_core PUBLIC "${CORE}")
 if(MSVC)
@@ -34,7 +38,8 @@ if(BUILD_TESTING)
     foreach(suite IN ITEMS domain/domain_reducer sync/outbox_core application/coordinator
                           application/learning_voice_commands application/ack_queue_recovery
                           sync/learning_backend_session sync/sync_executor
-                          ui/presenter time/time_authority reminder/reminder_core)
+                          ui/presenter time/time_authority reminder/reminder_core
+                          accelerator/accelerator)
         string(REPLACE "/" "_" name "${suite}")
         add_executable(${name} "${CLAW4_ROOT}/firmware/tests/unit/${suite}_tests.cpp")
         target_include_directories(${name} PRIVATE "${CLAW4_ROOT}/firmware/tests")

@@ -20,7 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app import clock, db, security, store as store_mod
+from app import accelerator_proxy, clock, db, security, store as store_mod
 from app.db import get_db
 from app.deployment import PARENT_1_TOKEN, PARENT_2_TOKEN
 from app.schemas import (
@@ -267,6 +267,102 @@ def tasks_today(child_id: str,
     return TodayTasksResponse(
         date=clock.local_today(),
         tasks=[TaskOut(**t) for t in tasks],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Learning Accelerator v1 online adapter (device token -> fixed child binding)
+# ---------------------------------------------------------------------------
+def _verify_accelerator_device_child(
+    child_id: str,
+    authorization: str | None,
+    store: Store,
+) -> accelerator_proxy.AcceleratorProxyConfig:
+    claims = _auth_device(authorization)
+    device_id = claims.get("sub")
+    current_bindings = set(store.child_ids_of(device_id))
+    if child_id not in claims.get("child_ids", []) or child_id not in current_bindings:
+        raise HTTPException(status_code=403, detail="forbidden")
+    try:
+        cfg = accelerator_proxy.load_proxy_config_from_env()
+    except ValueError:
+        raise HTTPException(status_code=503, detail="invalid_accelerator_config") from None
+    if cfg is None:
+        raise HTTPException(status_code=401, detail="accelerator_not_bound")
+    if child_id != cfg.bound_family_child_id:
+        raise HTTPException(status_code=403, detail="forbidden")
+    return cfg
+
+
+def _handle_accelerator_proxy(
+    child_id: str,
+    action: str,
+    method: str,
+    raw_body: bytes,
+    subject: str | None,
+    authorization: str | None,
+    store: Store,
+) -> JSONResponse:
+    try:
+        cfg = _verify_accelerator_device_child(child_id, authorization, store)
+    except HTTPException as exc:
+        msg = (
+            "设备未绑定学习档案"
+            if exc.status_code in (401, 403)
+            else "学习加速器地址配置不安全"
+            if exc.status_code == 503
+            else "请求被拒绝"
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": msg},
+            headers={"Cache-Control": "private, no-store"},
+        )
+    status_code, payload = accelerator_proxy.forward_accelerator_request(
+        cfg,
+        method=method,
+        action=action,
+        subject=subject,
+        raw_body=raw_body,
+        transport=getattr(app.state, "accelerator_transport", None),
+    )
+    return JSONResponse(
+        status_code=status_code,
+        content=payload,
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@app.get(
+    f"{API_V1}/children/{{child_id}}/accelerator/{{action:path}}",
+    tags=["accelerator"],
+)
+def device_accelerator_get(
+    child_id: str,
+    action: str,
+    subject: str | None = None,
+    authorization: str | None = Header(default=None),
+    store: Store = Depends(get_store),
+) -> JSONResponse:
+    return _handle_accelerator_proxy(
+        child_id, action, "GET", b"", subject, authorization, store
+    )
+
+
+@app.post(
+    f"{API_V1}/children/{{child_id}}/accelerator/{{action:path}}",
+    tags=["accelerator"],
+)
+async def device_accelerator_post(
+    child_id: str,
+    action: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+    store: Store = Depends(get_store),
+) -> JSONResponse:
+    raw_body = await request.body()
+    return _handle_accelerator_proxy(
+        child_id, action, "POST", raw_body, None, authorization, store
     )
 
 

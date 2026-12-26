@@ -1,0 +1,256 @@
+#include "accelerator/accelerator_client.h"
+
+#include <cstdio>
+#include <utility>
+#include <vector>
+
+#include "accelerator/accelerator_codec.h"
+
+namespace claw4::accelerator {
+
+AcceleratorClient::AcceleratorClient(sync::HttpTransport& transport,
+                                     std::string base_url,
+                                     std::string route_prefix,
+                                     int64_t timeout_ms)
+    : transport_(transport),
+      base_url_(std::move(base_url)),
+      route_prefix_(std::move(route_prefix)),
+      timeout_ms_(timeout_ms) {}
+
+std::string AcceleratorClient::FamilyBackendRoutePrefix(
+    const std::string& child_id) {
+  if (child_id.empty()) return {};
+  for (const char c : child_id) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '_' || c == '-';
+    if (!ok) return {};
+  }
+  return "/api/v1/children/" + child_id + "/accelerator";
+}
+
+bool AcceleratorClient::IsSafeEndpointUrl(const std::string& url) {
+  if (url.empty()) return false;
+  if (url.find("http://") != 0 && url.find("https://") != 0) return false;
+  if (url.find_first_of("@#\\\r\n\t ") != std::string::npos) return false;
+  // Strictly forbid browser simulator or full-store endpoints on device client.
+  if (url.find("claw4-simulator") != std::string::npos) return false;
+  if (url.find("/api/store") != std::string::npos) return false;
+  return true;
+}
+
+std::string AcceleratorClient::JoinUrl(const std::string& base,
+                                       const std::string& prefix,
+                                       const std::string& action) {
+  if (base.empty() || prefix.empty() || action.empty()) return {};
+  std::string out = base;
+  if (!out.empty() && out.back() == '/') out.pop_back();
+  if (prefix.front() != '/') out.push_back('/');
+  out += prefix;
+  if (!out.empty() && out.back() == '/') out.pop_back();
+  if (action.front() != '/') out.push_back('/');
+  out += action;
+  return out;
+}
+
+std::string AcceleratorClient::UrlEncodeComponent(const std::string& raw) {
+  std::string out;
+  out.reserve(raw.size());
+  for (const unsigned char c : raw) {
+    const bool unreserved = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                            (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+                            c == '.' || c == '~';
+    if (unreserved) {
+      out.push_back(static_cast<char>(c));
+    } else {
+      char buf[4];
+      std::snprintf(buf, sizeof(buf), "%%%02X", static_cast<unsigned>(c));
+      out.append(buf, 3);
+    }
+  }
+  return out;
+}
+
+sync::HttpResponse AcceleratorClient::Perform(
+    const std::string& method, const std::string& action_and_query,
+    const std::string& body, bool& url_rejected) {
+  url_rejected = false;
+  const std::string full_url =
+      JoinUrl(base_url_, route_prefix_, action_and_query);
+  if (!IsSafeEndpointUrl(full_url)) {
+    url_rejected = true;
+    return {};
+  }
+  std::vector<std::pair<std::string, std::string>> headers;
+  if (method == "POST") {
+    headers.emplace_back("Content-Type", "application/json");
+  }
+  if (!bearer_token_.empty()) {
+    headers.emplace_back("Authorization", "Bearer " + bearer_token_);
+  }
+  return transport_.request(method, full_url, headers, body, timeout_ms_);
+}
+
+ApiOutcome AcceleratorClient::ClassifyFailure(const sync::HttpResponse& resp,
+                                              bool is_write) {
+  ApiOutcome out;
+  if (!resp.transport_ok) {
+    out.error = is_write ? ErrorKind::NetworkUncertain : ErrorKind::Network;
+    out.message = is_write ? "连接中断，请刷新确认保存结果"
+                           : "网络连接失败，请检查网络后刷新";
+    return out;
+  }
+  out.http_status = resp.status;
+  std::string server_err;
+  if (DecodeErrorResponse(resp.body, server_err)) {
+    out.message = std::move(server_err);
+  }
+
+  if (resp.status == 401 || resp.status == 403) {
+    out.error = ErrorKind::Unauthorized;
+    if (out.message.empty()) out.message = "设备未绑定或登录已失效";
+  } else if (resp.status == 404) {
+    out.error = ErrorKind::NotFound;
+    if (out.message.empty()) out.message = "找不到学习档案或接口不可用";
+  } else if (resp.status == 409) {
+    out.error = ErrorKind::Conflict;
+    if (out.message.empty()) out.message = "档案或日期已更新，请刷新进度";
+  } else if (resp.status == 400 || resp.status == 413 || resp.status == 422) {
+    out.error = ErrorKind::Rejected;
+    if (out.message.empty()) out.message = "内容无效或已提交，请刷新进度";
+  } else if (resp.status >= 500 && resp.status <= 599) {
+    out.error = ErrorKind::Server;
+    if (out.message.empty()) out.message = "学习服务暂不可用，请稍后重试";
+  } else {
+    out.error = ErrorKind::Protocol;
+    if (out.message.empty()) out.message = "学习服务响应异常";
+  }
+  return out;
+}
+
+ApiOutcome AcceleratorClient::fetchToday(SummarySnapshot& out) {
+  if (bearer_token_.empty()) {
+    return {ErrorKind::Unauthorized, 401, "设备未绑定"};
+  }
+  bool rejected = false;
+  const auto resp = Perform("GET", "today", "", rejected);
+  if (rejected) return {ErrorKind::Protocol, 0, "非法的学习服务地址"};
+  if (!resp.transport_ok || resp.status < 200 || resp.status >= 300) {
+    return ClassifyFailure(resp, false);
+  }
+  if (!DecodeSummaryResponse(resp.body, out)) {
+    return {ErrorKind::Protocol, resp.status, "学习进度数据格式异常"};
+  }
+  return {ErrorKind::None, resp.status, {}};
+}
+
+ApiOutcome AcceleratorClient::fetchCard(const std::string& subject,
+                                        LessonResponse& out) {
+  if (bearer_token_.empty()) {
+    return {ErrorKind::Unauthorized, 401, "设备未绑定"};
+  }
+  std::string action = "cards";
+  if (!subject.empty()) {
+    action += "?subject=" + UrlEncodeComponent(subject);
+  }
+  bool rejected = false;
+  const auto resp = Perform("GET", action, "", rejected);
+  if (rejected) return {ErrorKind::Protocol, 0, "非法的学习服务地址"};
+  if (!resp.transport_ok || resp.status < 200 || resp.status >= 300) {
+    return ClassifyFailure(resp, false);
+  }
+  if (!DecodeCardsResponse(resp.body, out)) {
+    return {ErrorKind::Protocol, resp.status, "闪卡数据格式异常"};
+  }
+  return {ErrorKind::None, resp.status, {}};
+}
+
+ApiOutcome AcceleratorClient::fetchQuestion(const std::string& subject,
+                                            LessonResponse& out) {
+  if (bearer_token_.empty()) {
+    return {ErrorKind::Unauthorized, 401, "设备未绑定"};
+  }
+  std::string action = "questions";
+  if (!subject.empty()) {
+    action += "?subject=" + UrlEncodeComponent(subject);
+  }
+  bool rejected = false;
+  const auto resp = Perform("GET", action, "", rejected);
+  if (rejected) return {ErrorKind::Protocol, 0, "非法的学习服务地址"};
+  if (!resp.transport_ok || resp.status < 200 || resp.status >= 300) {
+    return ClassifyFailure(resp, false);
+  }
+  if (!DecodeQuestionsResponse(resp.body, out)) {
+    return {ErrorKind::Protocol, resp.status, "题目数据格式异常"};
+  }
+  return {ErrorKind::None, resp.status, {}};
+}
+
+ApiOutcome AcceleratorClient::submitCardReview(const ItemVersion& version,
+                                               const std::string& card_id,
+                                               CardRating rating,
+                                               WriteResponse& out) {
+  if (bearer_token_.empty()) {
+    return {ErrorKind::Unauthorized, 401, "设备未绑定"};
+  }
+  const std::string body = EncodeCardReviewRequest(version, card_id, rating);
+  if (body.empty()) {
+    return {ErrorKind::Rejected, 400, "提交参数无效"};
+  }
+  bool rejected = false;
+  const auto resp = Perform("POST", "cards/review", body, rejected);
+  if (rejected) return {ErrorKind::Protocol, 0, "非法的学习服务地址"};
+  if (!resp.transport_ok || resp.status < 200 || resp.status >= 300) {
+    return ClassifyFailure(resp, true);
+  }
+  if (!DecodeWriteResponse(resp.body, false, out)) {
+    return {ErrorKind::Protocol, resp.status, "复习提交回执格式异常"};
+  }
+  return {ErrorKind::None, resp.status, {}};
+}
+
+ApiOutcome AcceleratorClient::submitAnswer(const ItemVersion& version,
+                                           const std::string& question_id,
+                                           int choice, WriteResponse& out) {
+  if (bearer_token_.empty()) {
+    return {ErrorKind::Unauthorized, 401, "设备未绑定"};
+  }
+  const std::string body = EncodeAnswerRequest(version, question_id, choice);
+  if (body.empty()) {
+    return {ErrorKind::Rejected, 400, "提交选项无效"};
+  }
+  bool rejected = false;
+  const auto resp = Perform("POST", "answers", body, rejected);
+  if (rejected) return {ErrorKind::Protocol, 0, "非法的学习服务地址"};
+  if (!resp.transport_ok || resp.status < 200 || resp.status >= 300) {
+    return ClassifyFailure(resp, true);
+  }
+  if (!DecodeWriteResponse(resp.body, true, out)) {
+    return {ErrorKind::Protocol, resp.status, "答题回执格式异常"};
+  }
+  return {ErrorKind::None, resp.status, {}};
+}
+
+ApiOutcome AcceleratorClient::submitCheckin(const ItemVersion& version,
+                                            const std::string& task_id,
+                                            MathCheckinMode mode,
+                                            WriteResponse& out) {
+  if (bearer_token_.empty()) {
+    return {ErrorKind::Unauthorized, 401, "设备未绑定"};
+  }
+  const std::string body = EncodeCheckinRequest(version, task_id, mode);
+  if (body.empty()) {
+    return {ErrorKind::Rejected, 400, "打卡任务参数无效"};
+  }
+  bool rejected = false;
+  const auto resp = Perform("POST", "checkin", body, rejected);
+  if (rejected) return {ErrorKind::Protocol, 0, "非法的学习服务地址"};
+  if (!resp.transport_ok || resp.status < 200 || resp.status >= 300) {
+    return ClassifyFailure(resp, true);
+  }
+  if (!DecodeWriteResponse(resp.body, false, out)) {
+    return {ErrorKind::Protocol, resp.status, "打卡回执格式异常"};
+  }
+  return {ErrorKind::None, resp.status, {}};
+}
+
+}  // namespace claw4::accelerator
