@@ -38,7 +38,8 @@ AsyncRequestSpec AcceleratorSession::IssueRequest(AsyncOpKind kind,
     active_op_ = kind;
     // Invalidate any in-flight background poll so it cannot race foreground work.
     background_seq_ = 0;
-    ClearError();
+    // Refresh in flight is not evidence of a successful read.
+    if (!write_uncertain_) ClearError();
   }
   return spec;
 }
@@ -50,6 +51,7 @@ void AcceleratorSession::ClearError() {
 }
 
 void AcceleratorSession::ApplyFailure(const ApiOutcome& outcome) {
+  if (write_uncertain_) return;  // Failed refresh: retain the verification prompt.
   error_kind_ = outcome.error;
   error_message_ = outcome.message;
   write_uncertain_ = (outcome.error == ErrorKind::NetworkUncertain);
@@ -400,7 +402,7 @@ bool AcceleratorSession::completeWrite(
     // IMPORTANT: Keep current card/question/checkin context on screen and NEVER
     // swap in a new revision to auto-replay. If `NetworkUncertain`, `write_uncertain_`
     // blocks further submit until the user explicitly refreshes to verify.
-    ApplyFailure(outcome.ok() ? ApiOutcome{ErrorKind::Protocol, 0, "提交响应为空"}
+    ApplyFailure(outcome.ok() ? ApiOutcome{ErrorKind::NetworkUncertain, 0, "提交响应为空，请刷新核对"}
                               : outcome);
     return true;
   }

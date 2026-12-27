@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -361,8 +362,9 @@ async def device_accelerator_post(
     store: Store = Depends(get_store),
 ) -> JSONResponse:
     raw_body = await request.body()
-    return _handle_accelerator_proxy(
-        child_id, action, "POST", raw_body, None, authorization, store
+    # The adapter performs synchronous database and upstream HTTP calls.
+    return await run_in_threadpool(
+        _handle_accelerator_proxy, child_id, action, "POST", raw_body, None, authorization, store
     )
 
 

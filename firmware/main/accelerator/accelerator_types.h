@@ -17,7 +17,7 @@ enum class ErrorKind : uint8_t {
   Conflict,          // HTTP 409: revision, student, or study day mismatch
   Rejected,          // HTTP 400 / 413 / 422: out-of-scope, invalid, or already submitted
   Network,           // Transport error on read (safe to retry/refresh)
-  NetworkUncertain,  // Transport timeout/drop on POST write (must refresh before retry)
+  NetworkUncertain,  // POST had no trustworthy receipt (must refresh)
   Server,            // HTTP 5xx / 502 upstream unavailable
   Protocol,          // Malformed JSON or contract violation
 };

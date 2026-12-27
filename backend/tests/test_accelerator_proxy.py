@@ -199,3 +199,31 @@ def test_non_https_remote_upstream_is_refused(monkeypatch: pytest.MonkeyPatch) -
         )
         assert res.status_code == 503
         assert "不安全" in res.json()["error"]
+
+
+def test_slow_post_does_not_block_health(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.setenv("CLAW4_ACCELERATOR_BASE_URL", "http://127.0.0.1:9443")
+    monkeypatch.setenv("CLAW4_ACCELERATOR_TOKEN", "isolated")
+    monkeypatch.setenv("CLAW4_ACCELERATOR_CHILD_ID", "child-1")
+    entered, release = Event(), Event()
+
+    def slow(request):
+        entered.set()
+        assert release.wait(6)
+        raise httpx.ReadTimeout("lost receipt")
+
+    monkeypatch.setattr(app.state, "accelerator_transport", httpx.MockTransport(slow), raising=False)
+    with TestClient(app) as client, ThreadPoolExecutor(2) as pool:
+        token = _register_pair_and_auth(client)
+        post = pool.submit(client.post, "/api/v1/children/child-1/accelerator/answers",
+                           headers={"Authorization": f"Bearer {token}"}, json={})
+        try:
+            assert entered.wait(3)
+            assert pool.submit(client.get, "/health").result(timeout=2).status_code == 200
+            assert not post.done()
+        finally:
+            release.set()
+        assert post.result(timeout=3).status_code == 502
