@@ -148,6 +148,7 @@ class AcceleratorSession {
   std::optional<FlashcardItem> card_;
   std::optional<QuestionItem> question_;
   std::optional<AnswerResult> answer_result_;
+  std::shared_ptr<LessonResponse> next_question_;
   ItemVersion item_version_;
 
   bool card_flipped_ = false;

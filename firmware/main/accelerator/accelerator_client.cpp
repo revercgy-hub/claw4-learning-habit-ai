@@ -213,7 +213,7 @@ ApiOutcome AcceleratorClient::submitCardReview(const ItemVersion& version,
   if (bearer_token_.empty()) {
     return {ErrorKind::Unauthorized, 401, "设备未绑定"};
   }
-  const std::string body = EncodeCardReviewRequest(version, card_id, rating);
+  const std::string body = EncodeCardReviewRequest(version, card_id, rating, next_subject_ ? &*next_subject_ : nullptr);
   if (body.empty()) {
     return {ErrorKind::Rejected, 400, "提交参数无效"};
   }
@@ -233,7 +233,7 @@ ApiOutcome AcceleratorClient::submitAnswer(const ItemVersion& version,
   if (bearer_token_.empty()) {
     return {ErrorKind::Unauthorized, 401, "设备未绑定"};
   }
-  const std::string body = EncodeAnswerRequest(version, question_id, choice);
+  const std::string body = EncodeAnswerRequest(version, question_id, choice, next_subject_ ? &*next_subject_ : nullptr);
   if (body.empty()) {
     return {ErrorKind::Rejected, 400, "提交选项无效"};
   }

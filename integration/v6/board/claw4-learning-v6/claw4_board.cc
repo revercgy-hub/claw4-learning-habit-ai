@@ -1,4 +1,5 @@
 #include "wifi_board.h"
+#include <wifi_manager.h>
 #include "config.h"
 #include "sdkconfig.h"
 #include "claw4_audio.h"
@@ -91,6 +92,7 @@ class Claw4Display final : public LcdDisplay {
         lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
     }
     lv_obj_t *controls_ = nullptr, *sliders_[2]{}, *values_[2]{}, *delay_[3]{};
+    lv_obj_t *network_ = nullptr, *wifi_info_ = nullptr, *wifi_confirm_ = nullptr;
     int dim_minutes_ = 0, restore_level_ = 65;
     bool dimmed_ = false;
 
@@ -182,7 +184,53 @@ class Claw4Display final : public LcdDisplay {
                 }
             }, LV_EVENT_CLICKED, this);
         }
-        text("设置仅在本次开机有效", 6, 544);
+        text("本次开机有效", 6, 544);
+        auto* network_button = button("网络设置", 434, 530);
+        network_ = lv_obj_create(controls_);
+        lv_obj_set_size(network_, 618, 596);
+        lv_obj_set_pos(network_, 0, 0);
+        lv_obj_set_style_pad_all(network_, 0, 0);
+        lv_obj_remove_flag(network_, LV_OBJ_FLAG_SCROLLABLE);
+        ChatColor(network_, 0xF8FAFF);
+        auto inside = [&](lv_obj_t* child) { lv_obj_set_parent(child, network_); };
+        inside(text("网络设置", 20, 28));
+        auto* back = button("返回设置", 410, 14);
+        inside(back);
+        lv_obj_add_event_cb(back, [](lv_event_t* e) {
+            lv_obj_add_flag(static_cast<lv_obj_t*>(lv_event_get_user_data(e)), LV_OBJ_FLAG_HIDDEN);
+        }, LV_EVENT_CLICKED, network_);
+        wifi_info_ = text("", 20, 108);
+        inside(wifi_info_);
+        auto* configure = button("重新配网", 20, 174);
+        inside(configure);
+        wifi_confirm_ = button("确认断开", 230, 174);
+        inside(wifi_confirm_);
+        inside(text("配网会断开当前连接和对话", 20, 265));
+        inside(text("4G  ·  当前固件未接入", 20, 360));
+        inside(text("学习和对话需要家庭局域网", 20, 422));
+        lv_obj_add_event_cb(network_button, [](lv_event_t* e) {
+            auto* self = static_cast<Claw4Display*>(lv_event_get_user_data(e));
+            auto& wifi = WifiManager::GetInstance();
+            if (wifi.IsConnected())
+                lv_label_set_text_fmt(self->wifi_info_, "Wi-Fi  已连接    %d dBm", wifi.GetRssi());
+            else lv_label_set_text(self->wifi_info_, "Wi-Fi  未连接");
+            lv_obj_add_flag(self->wifi_confirm_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(self->network_, LV_OBJ_FLAG_HIDDEN);
+        }, LV_EVENT_CLICKED, this);
+        lv_obj_add_event_cb(configure, [](lv_event_t* e) {
+            lv_obj_remove_flag(static_cast<lv_obj_t*>(lv_event_get_user_data(e)), LV_OBJ_FLAG_HIDDEN);
+        }, LV_EVENT_CLICKED, wifi_confirm_);
+        lv_obj_add_event_cb(wifi_confirm_, [](lv_event_t* e) {
+            auto* self = static_cast<Claw4Display*>(lv_event_get_user_data(e));
+            if (Claw4TimerPreviewIsRinging()) return;
+            lv_obj_add_flag(self->network_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(self->controls_, LV_OBJ_FLAG_HIDDEN);
+            Application::GetInstance().Schedule([] {
+                if (!Claw4TimerPreviewIsRinging())
+                    static_cast<WifiBoard&>(Board::GetInstance()).EnterWifiConfigMode();
+            });
+        }, LV_EVENT_CLICKED, this);
+        lv_obj_add_flag(network_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(controls_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(Claw4PreviewPanelHost());
         lv_timer_create([](lv_timer_t* timer) {
@@ -442,7 +490,17 @@ class Claw4Board final : public WifiBoard {
             const auto event = debounce.Sample(
                 current_pressed, uint64_t(esp_timer_get_time() / 1000));
             if (event == claw4::ButtonEvent::ShortPress) {
+#if defined(CONFIG_CLAW4_TIMER_PREVIEW) && !CONFIG_CLAW4_M0_DIAGNOSTICS
+                auto& app = Application::GetInstance();
+                const auto state = app.GetDeviceState();
+                if (!Claw4TimerPreviewIsRinging() &&
+                    (state == kDeviceStateIdle || state == kDeviceStateListening || state == kDeviceStateSpeaking)) {
+                    ESP_LOGI("Claw4V6", "POWER_KEY_CHAT listen=%d", state == kDeviceStateIdle);
+                    app.RequestChatButton(state == kDeviceStateIdle);
+                }
+#else
                 ESP_LOGI("Claw4V6", "POWER_KEY_SHORT detected; diagnostic has no power side effects");
+#endif
             } else if (event == claw4::ButtonEvent::LongPress) {
                 ESP_LOGI("Claw4V6", "POWER_KEY_LONG detected; diagnostic has no power side effects");
             }
@@ -454,7 +512,7 @@ class Claw4Board final : public WifiBoard {
         vTaskDelete(nullptr);
     }
     void StartPowerKeyDiagnostic() {
-        constexpr uint32_t kStackSize = 3072;
+        constexpr uint32_t kStackSize = 5120;
         constexpr UBaseType_t kPriority = 2;
         const BaseType_t result = xTaskCreate(PowerKeyTask, "v6_power_key",
                                               kStackSize, this, kPriority, nullptr);
@@ -953,7 +1011,7 @@ public:
         InitializeDisplay();
         InitializeTouch();
         audio_ = new Claw4Audio([this](bool enable) { SetOutput(8, enable); });
-#if CONFIG_CLAW4_M0_DIAGNOSTICS
+#if CONFIG_CLAW4_M0_DIAGNOSTICS || CONFIG_CLAW4_TIMER_PREVIEW
         StartPowerKeyDiagnostic();
 #endif
     }

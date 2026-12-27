@@ -7,6 +7,7 @@ namespace claw4::accelerator {
 void AcceleratorSession::setConfigured(bool configured) {
   configured_ = configured;
   if (!configured_) {
+    next_question_.reset();
     busy_ = false;
     active_seq_ = 0;
     background_seq_ = 0;
@@ -25,6 +26,7 @@ void AcceleratorSession::setAlarmActive(bool ringing) {
 
 AsyncRequestSpec AcceleratorSession::IssueRequest(AsyncOpKind kind,
                                                   bool background) {
+  if (!background) next_question_.reset();
   AsyncRequestSpec spec;
   spec.seq = next_seq_++;
   spec.kind = kind;
@@ -278,6 +280,13 @@ std::optional<AsyncRequestSpec> AcceleratorSession::submitOrNextQuestion() {
     answer_result_.reset();
     selected_choice_.reset();
     item_version_ = {};
+    if (next_question_) {
+      question_ = next_question_->question;
+      subjects_ = next_question_->subjects;
+      item_version_ = next_question_->summary.version();
+      next_question_.reset();
+      return std::nullopt;
+    }
     return IssueRequest(AsyncOpKind::FetchQuestion);
   }
   if (!selected_choice_.has_value() || !item_version_.valid()) {
@@ -440,7 +449,19 @@ bool AcceleratorSession::completeWrite(
   // Consume the item version immediately so the same revision can never be reused.
   item_version_ = {};
 
+  const auto& next = write_res->next;
+  const bool matching = next && write_res->next_subject == subject_filter_ &&
+      next->summary.student == summary_->student && next->summary.revision == summary_->revision &&
+      next->summary.today == summary_->today && next->summary.grade == summary_->grade;
   if (op == AsyncOpKind::SubmitCardReview) {
+    if (matching && card_ && next->card && next->card->id != card_->id &&
+        next->card->grade == summary_->grade && mode_ == ScreenMode::Cards) {
+      card_ = next->card;
+      subjects_ = next->subjects;
+      card_flipped_ = false;
+      item_version_ = summary_->version();
+      return true;
+    }
     card_.reset();
     card_flipped_ = false;
     if (mode_ == ScreenMode::Cards) {
@@ -449,6 +470,9 @@ bool AcceleratorSession::completeWrite(
     }
   } else if (op == AsyncOpKind::SubmitAnswer) {
     answer_result_ = write_res->result;
+    if (matching && question_ && next->question && next->question->id != question_->id &&
+        next->question->grade == summary_->grade && mode_ == ScreenMode::Questions)
+      next_question_ = next;
   } else if (op == AsyncOpKind::SubmitCheckin) {
     checkin_dialog_task_.clear();
   }

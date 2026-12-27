@@ -556,9 +556,15 @@ int main(int argc, char** argv) {
     today_snap.semester_key = std::to_string(grade) + "-1";
     assert(session.completeToday(pending_req->seq, {}, &today_snap));
     do_render();
-    assert(std::string(lv_label_get_text(widgets.hero_date)).find(
+    assert(std::string(lv_label_get_text(widgets.title_label)).find(
         FormatGradeSemesterLabel(today_snap.grade, today_snap.semester_key)) != std::string::npos);
   }
+  lv_obj_update_layout(widgets.root);
+  assert(lv_obj_get_x(widgets.hero_heading) >= 20);
+  assert(lv_obj_get_x(widgets.hero_heading) + lv_obj_get_width(widgets.hero_heading)
+         <= lv_obj_get_x(widgets.demo_buttons[0]));
+  assert(lv_obj_get_x(widgets.cards_tile_count) == lv_obj_get_x(widgets.cards_tile_bar));
+  assert(lv_obj_get_x(widgets.questions_tile_count) == lv_obj_get_x(widgets.questions_tile_bar));
   SaveRawRgb(out_dir, "01_today_home");
   ClickButton(widgets.review_entry);
   assert(pending_req && pending_req->subject == "mistakes-0");

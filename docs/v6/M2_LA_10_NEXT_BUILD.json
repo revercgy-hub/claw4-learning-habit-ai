@@ -1,0 +1,11 @@
+{
+  "target": "esp32p4",
+  "app_bytes": 7768768,
+  "app_sha256": "0944f38fdf940c68105c11d678d1748110a657c8d46d1c1c787eaee6e00c56f0",
+  "elf_sha256": "3ed95a98fafb8e480ca9cd985aff6cd9f0251bc9a531b2c9e26043dc67becdee",
+  "ota_0_free_bytes": 1668416,
+  "manifest_sha256": "5f5d51d06d92d2a3e7918632d84554e1767f89a1e184705ce855aa4b92f62118",
+  "wifi_files": 23,
+  "live_table_sha256": "8e5a526458f90a2b32a28ca0162611ca680e7ac8ca49f8336999ad85b529521a",
+  "checked_units": 19
+}

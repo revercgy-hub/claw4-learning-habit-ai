@@ -21,10 +21,10 @@ bool DecodeErrorResponse(std::string_view json, std::string& error_message);
 
 std::string EncodeCardReviewRequest(const ItemVersion& version,
                                     const std::string& card_id,
-                                    CardRating rating);
+                                    CardRating rating, const std::string* next_subject = nullptr);
 std::string EncodeAnswerRequest(const ItemVersion& version,
                                 const std::string& question_id,
-                                int choice);
+                                int choice, const std::string* next_subject = nullptr);
 // Returns empty string if task_id/mode violates contract
 // (e.g. math without Normal/Hard or chinese/english with a mode).
 std::string EncodeCheckinRequest(const ItemVersion& version,

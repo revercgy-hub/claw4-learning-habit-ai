@@ -197,6 +197,7 @@ void Worker::Run() {
       return res;
     }
     accel_client.setDemoGrade(req.demo_grade);
+    accel_client.setNextSubject(req.subject);
     accel_client.setBearerToken(client.accessToken());
     const auto run_once = [&]() -> accelerator::ApiOutcome {
       switch (req.kind) {
@@ -251,6 +252,8 @@ void Worker::Run() {
     }
     if (accel_req && accel_done) {
       auto accel_res = execute_accel(*accel_req);
+      if (accel_res->outcome.ok() && accel_res->write_res && accel_res->write_res->next)
+        ESP_LOGI("claw4_today", "ACCEL_NEXT_RECEIVED");
       ESP_LOGI("claw4_today", "ACCEL_DONE status=%d stack_free_min=%u",
                accel_res->outcome.http_status,
                static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));

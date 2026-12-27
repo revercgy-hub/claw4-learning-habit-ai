@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -164,6 +165,8 @@ struct LessonResponse {
 struct WriteResponse {
   SummarySnapshot summary;
   std::optional<AnswerResult> result;
+  std::shared_ptr<LessonResponse> next{};
+  std::string next_subject{};
 };
 
 struct ApiOutcome {

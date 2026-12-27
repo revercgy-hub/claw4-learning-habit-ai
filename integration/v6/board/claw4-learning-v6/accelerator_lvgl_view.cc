@@ -77,7 +77,9 @@ lv_obj_t* MakeLabel(lv_obj_t* parent, const char* text, int x, int y,
   lv_label_set_text(lbl, text);
   lv_obj_set_pos(lbl, x, y);
   lv_obj_set_style_text_color(lbl, lv_color_hex(color), LV_PART_MAIN);
-  if (styler) styler(lbl, scale);
+  // Center scaling a fixed-width label shifts the first glyph beyond its parent.
+  // Use native font sizes for wrapped text so layout and visible edges agree.
+  if (styler) styler(lbl, width > 0 && scale != 384 ? 256 : scale);
   if (width > 0) {
     lv_obj_set_width(lbl, width);
     lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
@@ -234,23 +236,23 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   lv_obj_set_pos(w.hero_card, 0, 4);
   lv_obj_set_size(w.hero_card, 648, 210);
   lv_obj_remove_flag(w.hero_card, LV_OBJ_FLAG_SCROLLABLE);
-  w.hero_date = MakeLabel(w.hero_card, "2026 / 12 / 26", 28, 22, 0xCBEFE0,
+  w.hero_date = MakeLabel(w.hero_card, "2026 / 12 / 26", 24, 16, 0xE6F7EF,
                           style_text, 256, 592);
-  w.hero_heading = MakeLabel(w.hero_card, "今日学习", 28, 64, 0xFFFFFF,
-                             style_text, 340, 592);
-  w.hero_sub = MakeLabel(w.hero_card, "已完成 0 / 5 项任务", 28, 122, 0xE6F7EF,
+  w.hero_heading = MakeLabel(w.hero_card, "今日学习", 24, 58, 0xFFFFFF,
+                             style_text, 384, 182);
+  w.hero_sub = MakeLabel(w.hero_card, "已完成 0 / 5 项任务", 24, 121, 0xE6F7EF,
                          style_text, 256, 592);
   const char* demo_names[] = {"小七", "小八", "学习少年"};
   for (int i = 0; i < 3; ++i) {
-    w.demo_buttons[i] = MakeBtn(w.hero_card, demo_names[i], 220 + 134 * i, 52,
-        126, 58, kWhite, kInk, slot,
+    w.demo_buttons[i] = MakeBtn(w.hero_card, demo_names[i], 210 + 140 * i, 52,
+        134, 60, kWhite, kInk, slot,
         static_cast<AcceleratorUiAction>(static_cast<int>(AcceleratorUiAction::DemoSeven) + i),
-        style_text, 244);
+        style_text, 256);
     SetVisible(w.demo_buttons[i], false);
   }
   w.hero_bar = lv_bar_create(w.hero_card);
-  lv_obj_set_pos(w.hero_bar, 28, 168);
-  lv_obj_set_size(w.hero_bar, 592, 14);
+  lv_obj_set_pos(w.hero_bar, 24, 168);
+  lv_obj_set_size(w.hero_bar, 600, 14);
   lv_bar_set_range(w.hero_bar, 0, 100);
   lv_obj_set_style_bg_color(w.hero_bar, lv_color_hex(kTealDark), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(w.hero_bar, LV_OPA_COVER, LV_PART_MAIN);
@@ -264,13 +266,13 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   lv_obj_set_style_border_width(w.cards_tile, 2, LV_PART_MAIN);
   lv_obj_set_style_border_color(w.cards_tile, lv_color_hex(kBorder),
                                 LV_PART_MAIN);
-  MakeLabel(w.cards_tile, "记忆闪卡", 24, 24, kInk, style_text, 296, 260);
-  MakeLabel(w.cards_tile, "复习到期闪卡，学习新卡", 24, 70, kMuted, style_text,
+  MakeLabel(w.cards_tile, "记忆闪卡", 22, 16, kInk, style_text, 384, 266);
+  MakeLabel(w.cards_tile, "复习旧卡，学习新卡", 22, 68, kMuted, style_text,
             240, 266);
-  w.cards_tile_count = MakeLabel(w.cards_tile, "0 / 15 张", 24, 118, kTeal,
-                                 style_text, 284, 266);
+  w.cards_tile_count = MakeLabel(w.cards_tile, "0 / 15 张", 22, 108, kTeal,
+                                 style_text, 384, 266);
   w.cards_tile_bar = lv_bar_create(w.cards_tile);
-  lv_obj_set_pos(w.cards_tile_bar, 24, 168);
+  lv_obj_set_pos(w.cards_tile_bar, 22, 170);
   lv_obj_set_size(w.cards_tile_bar, 266, 12);
   lv_bar_set_range(w.cards_tile_bar, 0, 100);
   lv_obj_set_style_bg_color(w.cards_tile_bar, lv_color_hex(kMintSoft),
@@ -284,13 +286,13 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   lv_obj_set_style_border_width(w.questions_tile, 2, LV_PART_MAIN);
   lv_obj_set_style_border_color(w.questions_tile, lv_color_hex(kBorder),
                                 LV_PART_MAIN);
-  MakeLabel(w.questions_tile, "启发刷题", 24, 24, kInk, style_text, 296, 260);
-  MakeLabel(w.questions_tile, "同步当前教材章节单选题", 24, 70, kMuted,
+  MakeLabel(w.questions_tile, "启发刷题", 22, 16, kInk, style_text, 384, 266);
+  MakeLabel(w.questions_tile, "练习当前章节单选题", 22, 68, kMuted,
             style_text, 240, 266);
-  w.questions_tile_count = MakeLabel(w.questions_tile, "0 / 20 题", 24, 118,
-                                     kTeal, style_text, 284, 266);
+  w.questions_tile_count = MakeLabel(w.questions_tile, "0 / 20 题", 22, 108,
+                                     kTeal, style_text, 384, 266);
   w.questions_tile_bar = lv_bar_create(w.questions_tile);
-  lv_obj_set_pos(w.questions_tile_bar, 24, 168);
+  lv_obj_set_pos(w.questions_tile_bar, 22, 170);
   lv_obj_set_size(w.questions_tile_bar, 266, 12);
   lv_bar_set_range(w.questions_tile_bar, 0, 100);
   lv_obj_set_style_bg_color(w.questions_tile_bar, lv_color_hex(kMintSoft),
@@ -301,15 +303,15 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   w.checkin_banner =
       MakeBtn(w.today_view, "", 0, 462, 400, 96, kMint, kInk, slot,
               AcceleratorUiAction::OpenCheckin, style_text, 256);
-  MakeLabel(w.checkin_banner, "日常任务与周末试卷", 22, 12, kInk,
-            style_text, 256, 356);
-  w.checkin_streak_label = MakeLabel(w.checkin_banner, "连续 0 天  >", 16, 51,
+  MakeLabel(w.checkin_banner, "日常任务与周末试卷", 22, 8, kInk,
+            style_text, 384, 356);
+  w.checkin_streak_label = MakeLabel(w.checkin_banner, "连续 0 天  >", 22, 53,
                                      kTealDark, style_text, 256, 360);
-  lv_obj_set_style_text_align(w.checkin_streak_label, LV_TEXT_ALIGN_RIGHT,
+  lv_obj_set_style_text_align(w.checkin_streak_label, LV_TEXT_ALIGN_LEFT,
                               LV_PART_MAIN);
 
   w.review_entry = MakeBtn(w.today_view, "错题复习", 416, 462, 232, 96, kLilac,
-                           kInk, slot, AcceleratorUiAction::OpenReview, style_text, 320);
+                           kInk, slot, AcceleratorUiAction::OpenReview, style_text, 384);
   // --- Shared Subject Filter Bar for Cards & Questions (y: 78..130) ---
   w.lesson_bar = lv_obj_create(w.root);
   StyleSurface(w.lesson_bar, kPaper, 0);
@@ -640,8 +642,8 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
     for (std::size_t i = 0; i < date_disp.size(); ++i) {
       if (date_disp[i] == '-') date_disp[i] = '/';
     }
-    date_disp += " · " + FormatGradeSemesterLabel(sum->grade, sum->semester_key);
-    if (sum->demo_grade) date_disp += "  ·  选择学生";
+
+    if (sum->demo_grade) date_disp += "    ·    选择学生";
     SetText(w.hero_date, date_disp.c_str());
     for (int i = 0; i < 3; ++i) {
       const bool selected = sum->demo_grade == 7 + i;
@@ -653,8 +655,8 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
 
     char sub_buf[96];
     std::snprintf(sub_buf, sizeof(sub_buf),
-                  "已完成 %d / %d 项核心任务 · 今日 +%d 币",
-                  sum->completed_core_count, sum->task_count, sum->earned);
+                  "核心任务  %d / %d    ·    已连续打卡 %d 天",
+                  sum->completed_core_count, sum->task_count, sum->streak);
     SetText(w.hero_sub, sub_buf);
 
     const int hero_pct =
@@ -683,7 +685,7 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
                      LV_ANIM_OFF);
 
     char streak_buf[48];
-    std::snprintf(streak_buf, sizeof(streak_buf), "连续 %d 天  >", sum->streak);
+    std::snprintf(streak_buf, sizeof(streak_buf), "查看任务  ·  %d 项已完成", sum->completed_core_count);
     SetText(w.checkin_streak_label, streak_buf);
 
     SetEnabled(w.cards_tile, !busy);

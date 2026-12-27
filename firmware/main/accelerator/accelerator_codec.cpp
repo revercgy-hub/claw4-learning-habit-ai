@@ -582,6 +582,18 @@ bool DecodeWriteResponse(std::string_view json, bool require_answer_result,
     return false;
   }
 
+  // A malformed optional preview never invalidates an otherwise valid receipt.
+  if (StrField(root, "nextSubject", res.next_subject, true, 32)) {
+    auto next = std::make_shared<LessonResponse>();
+    const auto* item = Field(root, require_answer_result ? "question" : "card");
+    if (item && ParseSubjects(root, next->subjects) &&
+        (require_answer_result ? ParseQuestion(*item, next->question.emplace())
+                               : ParseCard(*item, next->card.emplace()))) {
+      next->summary = res.summary;
+      res.next = std::move(next);
+    }
+  }
+
   out = std::move(res);
   return true;
 }
@@ -594,10 +606,11 @@ bool DecodeErrorResponse(std::string_view json, std::string& error_message) {
 
 std::string EncodeCardReviewRequest(const ItemVersion& version,
                                     const std::string& card_id,
-                                    CardRating rating) {
+                                    CardRating rating, const std::string* next_subject) {
   if (!version.valid() || card_id.empty()) return {};
   std::ostringstream out;
   WriteCommonFields(out, version, card_id);
+  if (next_subject) out << ",\"nextSubject\":" << QuoteJson(*next_subject);
   out << ",\"rating\":" << QuoteJson(RatingWireName(rating)) << '}';
   const std::string body = out.str();
   return body.size() <= kMaxAcceleratorWriteBytes ? body : std::string{};
@@ -605,12 +618,13 @@ std::string EncodeCardReviewRequest(const ItemVersion& version,
 
 std::string EncodeAnswerRequest(const ItemVersion& version,
                                 const std::string& question_id,
-                                int choice) {
+                                int choice, const std::string* next_subject) {
   if (!version.valid() || question_id.empty() || choice < 0 || choice > 3) {
     return {};
   }
   std::ostringstream out;
   WriteCommonFields(out, version, question_id);
+  if (next_subject) out << ",\"nextSubject\":" << QuoteJson(*next_subject);
   out << ",\"choice\":" << choice << '}';
   const std::string body = out.str();
   return body.size() <= kMaxAcceleratorWriteBytes ? body : std::string{};
