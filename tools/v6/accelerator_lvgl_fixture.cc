@@ -346,7 +346,7 @@ int main(int argc, char** argv) {
           case Act::DemoEight: pending_req = session.selectDemo(8); break;
           case Act::DemoNine: pending_req = session.selectDemo(9); break;
           case Act::BackToHome:
-            pending_req = session.openToday();
+            pending_req = session.goBack();
             break;
           case Act::Refresh:
             pending_req = session.refreshCurrent();
@@ -456,7 +456,7 @@ int main(int argc, char** argv) {
     auto read = client.fetchQuestion(late.subject, lesson);
     assert(read.ok());
     // Deliver the original GET only after Back has superseded its sequence.
-    assert(std::string(lv_label_get_text(widgets.nav_label)) == "返回首页");
+    assert(std::string(lv_label_get_text(widgets.nav_label)) == "返回上页");
     ClickButton(widgets.nav_btn);
     assert(pending_req && !session.completeLesson(late.seq, read, &lesson));
     assert(client.fetchToday(today).ok());
@@ -631,7 +631,7 @@ int main(int argc, char** argv) {
   do_render();
 
   // Navigate back to Today
-  assert(std::string(lv_label_get_text(widgets.nav_label)) == "返回首页");
+  assert(std::string(lv_label_get_text(widgets.nav_label)) == "返回上页");
   ClickButton(widgets.nav_btn);
   assert(session.mode() == ScreenMode::Today && pending_req.has_value());
   assert(session.completeToday(pending_req->seq, {ErrorKind::None, 200, {}},
@@ -644,6 +644,8 @@ int main(int argc, char** argv) {
   LessonResponse q_lesson;
   assert(DecodeQuestionsResponse(fixtures::kQuestion3Options, q_lesson));
   q_lesson.summary = today_snap;
+  q_lesson.question->options.push_back("12");
+  q_lesson.question->display_options.push_back("12");
   assert(session.completeLesson(pending_req->seq, {ErrorKind::None, 200, {}},
                                 &q_lesson));
   do_render();
@@ -651,6 +653,17 @@ int main(int argc, char** argv) {
   AssertInside720(widgets.q_submit_btn);
   assert(lv_obj_has_state(widgets.q_submit_btn, LV_STATE_DISABLED));
 
+  // All four options must be reachable without scrolling, including D.
+  lv_obj_update_layout(widgets.q_scroll);
+  assert(lv_obj_get_scroll_bottom(widgets.q_scroll) <= 0);
+  for (int i = 0; i < 4; ++i) {
+    assert(lv_obj_is_visible(widgets.q_opt_btns[i]));
+    assert(lv_obj_get_height(widgets.q_opt_btns[i]) >= 64);
+    ClickButton(widgets.q_opt_btns[i]);
+    assert(session.selectedChoice() == i);
+  }
+  assert(lv_obj_get_y(widgets.q_opt_btns[0]) == lv_obj_get_y(widgets.q_opt_btns[1]));
+  assert(lv_obj_get_y(widgets.q_opt_btns[2]) == lv_obj_get_y(widgets.q_opt_btns[3]));
   ClickButton(widgets.q_opt_btns[1]);  // Select option B ("-2")
   assert(!lv_obj_has_state(widgets.q_submit_btn, LV_STATE_DISABLED));
   SaveRawRgb(out_dir, "04_question_selected");
@@ -684,7 +697,7 @@ int main(int argc, char** argv) {
   AssertInside720(widgets.q_submit_btn);
 
   // Back to Today -> Open Daily Check-in
-  assert(std::string(lv_label_get_text(widgets.nav_label)) == "返回首页");
+  assert(std::string(lv_label_get_text(widgets.nav_label)) == "返回上页");
   ClickButton(widgets.nav_btn);
   assert(session.completeToday(pending_req->seq, {ErrorKind::None, 200, {}},
                                &today_snap));
@@ -706,6 +719,12 @@ int main(int argc, char** argv) {
                                &today_snap));
   do_render();
   SaveRawRgb(out_dir, "06_checkin_overview");
+  ClickButton(widgets.chk_core_rows[1]);
+  assert(session.mode() == ScreenMode::Questions);
+  ClickButton(widgets.nav_btn);
+  assert(session.mode() == ScreenMode::Checkin);
+  assert(session.completeToday(pending_req->seq, {}, &today_snap));
+  do_render();
 
   ClickButton(widgets.chk_offline_rows[3]);
   assert(session.pendingCheckinTaskId() == "paper");
@@ -742,7 +761,7 @@ int main(int argc, char** argv) {
   LessonResponse complex;
   assert(DecodeQuestionsResponse(fixtures::kQuestion4OptionsComplexFormula, complex));
   for (int i = 0; i <= cycles; ++i) {
-    assert(std::string(lv_label_get_text(widgets.nav_label)) == "返回首页");
+    assert(std::string(lv_label_get_text(widgets.nav_label)) == "返回上页");
     ClickButton(widgets.nav_btn);
     assert(session.completeToday(pending_req->seq, {}, &today_snap));
     do_render();

@@ -91,6 +91,7 @@ class AcceleratorSession {
 
   // Navigation & local UI interactions (non-network or starts an AsyncRequestSpec).
   std::optional<AsyncRequestSpec> openToday();
+  std::optional<AsyncRequestSpec> goBack();
   std::optional<AsyncRequestSpec> selectDemo(int grade);
   std::optional<AsyncRequestSpec> openCards(const std::string& subject = "");
   std::optional<AsyncRequestSpec> openQuestions(const std::string& subject = "");
@@ -138,6 +139,7 @@ class AcceleratorSession {
   uint64_t background_seq_ = 0;
   AsyncOpKind active_op_ = AsyncOpKind::None;
 
+  bool from_checkin_ = false;
   unsigned review_index_ = 0;
   int demo_grade_ = 0;
   std::string subject_filter_;

@@ -63,8 +63,6 @@ struct AcceleratorLvglWidgets {
   lv_obj_t* title_label = nullptr;
   lv_obj_t* coins_badge = nullptr;
   lv_obj_t* coins_label = nullptr;
-  lv_obj_t* focus_mode_btn = nullptr;
-  lv_obj_t* refresh_btn = nullptr;
   lv_obj_t* close_btn = nullptr;
 
   // Error / loading / empty state card

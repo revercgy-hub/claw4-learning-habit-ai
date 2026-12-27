@@ -448,7 +448,7 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
     case Act::DemoEight: spec = r.accel.selectDemo(8); break;
     case Act::DemoNine: spec = r.accel.selectDemo(9); break;
     case Act::BackToHome:
-      spec = r.accel.openToday();
+      spec = r.accel.goBack();
       break;
     case Act::Refresh:
       if ((r.accel.mode() == accelerator::ScreenMode::Cards &&

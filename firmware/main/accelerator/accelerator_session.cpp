@@ -69,6 +69,13 @@ std::optional<AsyncRequestSpec> AcceleratorSession::selectDemo(int grade) {
   return openToday();
 }
 
+std::optional<AsyncRequestSpec> AcceleratorSession::goBack() {
+  const bool tasks = from_checkin_ && (mode_ == ScreenMode::Questions || mode_ == ScreenMode::Cards);
+  auto request = openToday();
+  if (tasks && request) mode_ = ScreenMode::Checkin;
+  return request;
+}
+
 std::optional<AsyncRequestSpec> AcceleratorSession::openToday() {
   if (alarm_active_) return std::nullopt;
   // Explicit back/home navigation supersedes any late in-flight request, EXCEPT
@@ -101,6 +108,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::openCards(
     error_message_ = "设备未绑定学习档案";
     return std::nullopt;
   }
+  if (mode_ != ScreenMode::Cards) from_checkin_ = mode_ == ScreenMode::Checkin;
   mode_ = ScreenMode::Cards;
   subject_filter_ = subject;
   checkin_dialog_task_.clear();
@@ -121,6 +129,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::openQuestions(
     error_message_ = "设备未绑定学习档案";
     return std::nullopt;
   }
+  if (mode_ != ScreenMode::Questions) from_checkin_ = mode_ == ScreenMode::Checkin;
   mode_ = ScreenMode::Questions;
   subject_filter_ = subject;
   checkin_dialog_task_.clear();
