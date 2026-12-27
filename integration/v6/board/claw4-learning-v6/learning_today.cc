@@ -196,6 +196,7 @@ void Worker::Run() {
                          : "网络连接失败，请检查网络后刷新"};
       return res;
     }
+    accel_client.setDemoGrade(req.demo_grade);
     accel_client.setBearerToken(client.accessToken());
     const auto run_once = [&]() -> accelerator::ApiOutcome {
       switch (req.kind) {

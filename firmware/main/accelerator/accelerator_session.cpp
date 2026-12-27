@@ -30,6 +30,7 @@ AsyncRequestSpec AcceleratorSession::IssueRequest(AsyncOpKind kind,
   spec.kind = kind;
   spec.background = background;
   spec.subject = subject_filter_;
+  spec.demo_grade = demo_grade_;
   if (background) {
     background_seq_ = spec.seq;
   } else {
@@ -55,6 +56,17 @@ void AcceleratorSession::ApplyFailure(const ApiOutcome& outcome) {
   error_kind_ = outcome.error;
   error_message_ = outcome.message;
   write_uncertain_ = (outcome.error == ErrorKind::NetworkUncertain);
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::selectDemo(int grade) {
+  if (!configured_ || alarm_active_ || busy_ || write_uncertain_ ||
+      mode_ != ScreenMode::Today || !summary_ || !summary_->demo_grade ||
+      grade < 7 || grade > 9 || grade == summary_->demo_grade) return std::nullopt;
+  demo_grade_ = grade;
+  summary_.reset();
+  subject_filter_.clear();
+  subjects_.clear();
+  return openToday();
 }
 
 std::optional<AsyncRequestSpec> AcceleratorSession::openToday() {

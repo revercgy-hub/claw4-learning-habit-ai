@@ -181,7 +181,7 @@ void Render() {
         else if (alarm_visual) std::snprintf(chip, sizeof(chip), "闹钟已确认");
         else if (focus_done) std::snprintf(chip, sizeof(chip), "专注完成");
         else if (running) std::snprintf(chip, sizeof(chip), "%s %s", paused ? "已暂停" : "专注中", focus);
-        else std::snprintf(chip, sizeof(chip), "专注计时与闹钟");
+        else std::snprintf(chip, sizeof(chip), "番茄时钟");
         const auto status = authority.status();
         can_set_alarm = storage_ok && status.calendar_allowed && !alarm_due;
         can_cancel_alarm = storage_ok && alarm_due && acknowledged_alarm.empty();
@@ -407,17 +407,17 @@ lv_obj_t* Button(lv_obj_t* parent, const char* text, int action, int x, int y,
 
 void Claw4TimerPreviewSetupUI(lv_obj_t* parent) {
     if (!lvgl_port_lock(1000)) return;
-    entry = Claw4UiShortcut(parent, 26, "专注与闹钟", MATERIAL_SYMBOLS_SCHEDULE, 0xEFF5FF, 0xCDDFF7, &entry_label);
+    entry = Claw4UiShortcut(parent, 26, "番茄时钟", MATERIAL_SYMBOLS_SCHEDULE, 0xEFF5FF, 0xCDDFF7, &entry_label);
     lv_obj_add_event_cb(entry, Click, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(7)));
     panel = Card(Claw4PreviewPanelHost(), 0, 0, 620, 496, kSurface, 32);
     lv_obj_center(panel);
     lv_obj_set_pos(Claw4UiAddIcon(panel, MATERIAL_SYMBOLS_SCHEDULE, 0x306782), 24, 21);
-    auto* title = Label(panel, "专注与闹钟", 72, 19, kText);
+    auto* title = Label(panel, "番茄时钟", 72, 19, kText);
     Claw4UiSetTextSize(title, 320);
     close_panel = Button(panel, "收起", 8, 503, 18, 93, 44);
 
     auto* focus_card = Card(panel, 20, 82, 580, 238, kCard, 19);
-    Label(focus_card, "专注计时", 20, 18, kMuted);
+    Label(focus_card, "番茄计时", 20, 18, kMuted);
     focus_state = Label(focus_card, "准备好了", 0, 0, kText);
     lv_obj_align(focus_state, LV_ALIGN_TOP_RIGHT, -22, 18);
     focus_label = Label(focus_card, "00:00", 20, 47, 0x182A35);

@@ -37,12 +37,14 @@ enum class AcceleratorUiAction : uint8_t {
   PromptOffline0,
   PromptOffline1,
   PromptOffline2,
+  PromptOffline3,
   ConfirmCheckinDefault,
   ConfirmCheckinMathNormal,
   ConfirmCheckinMathHard,
   CancelCheckinPrompt,
   SwitchToFocusTasks,
   CloseLearningPanel,
+  DemoSeven, DemoEight, DemoNine,
 };
 
 struct AcceleratorLvglCallbacks {
@@ -77,6 +79,7 @@ struct AcceleratorLvglWidgets {
   lv_obj_t* hero_date = nullptr;
   lv_obj_t* hero_heading = nullptr;
   lv_obj_t* hero_sub = nullptr;
+  lv_obj_t* demo_buttons[3]{};
   lv_obj_t* hero_bar = nullptr;
   lv_obj_t* cards_tile = nullptr;
   lv_obj_t* cards_tile_count = nullptr;
@@ -127,9 +130,9 @@ struct AcceleratorLvglWidgets {
   lv_obj_t* chk_core_rows[2]{};
   lv_obj_t* chk_core_labels[2]{};
   lv_obj_t* chk_core_counts[2]{};
-  lv_obj_t* chk_offline_rows[3]{};
-  lv_obj_t* chk_offline_titles[3]{};
-  lv_obj_t* chk_offline_status[3]{};
+  lv_obj_t* chk_offline_rows[4]{};
+  lv_obj_t* chk_offline_titles[4]{};
+  lv_obj_t* chk_offline_status[4]{};
   lv_obj_t* chk_hint_label = nullptr;
   lv_obj_t* chk_dialog = nullptr;
   lv_obj_t* chk_dialog_title = nullptr;

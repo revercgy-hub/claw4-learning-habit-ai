@@ -227,3 +227,24 @@ def test_slow_post_does_not_block_health(monkeypatch):
         finally:
             release.set()
         assert post.result(timeout=3).status_code == 502
+
+
+def test_synthetic_roster_only_explicit_validation_loopback(monkeypatch):
+    import pytest
+    from app.accelerator_proxy import AcceleratorProxyConfig, validation_profile
+    cfg = AcceleratorProxyConfig("http://127.0.0.1:3104", "test", "bound")
+    monkeypatch.delenv("CLAW4_SYNTHETIC_ROSTER", raising=False)
+    assert validation_profile(cfg, None) == (cfg, 0)
+    with pytest.raises(ValueError):
+        validation_profile(cfg, "7")
+    monkeypatch.setenv("CLAW4_SYNTHETIC_ROSTER", "1")
+    monkeypatch.setenv("CLAW4_VALIDATION_ACCELERATOR", "1")
+    for key, port in (("7", 3105), ("8", 3106), ("9", 3104)):
+        route, grade = validation_profile(cfg, key)
+        assert route.base_url == f"http://127.0.0.1:{port}" and grade == int(key)
+        assert route.bound_family_child_id == cfg.bound_family_child_id
+    for key in ("", "other", "07", "7/../../"):
+        with pytest.raises(ValueError):
+            validation_profile(cfg, key)
+    with pytest.raises(ValueError):
+        validation_profile(AcceleratorProxyConfig("https://example.org", "test", "bound"), "7")

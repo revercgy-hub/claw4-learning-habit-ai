@@ -54,6 +54,7 @@ struct AsyncRequestSpec {
   CardRating rating = CardRating::Good;
   int choice = -1;
   MathCheckinMode math_mode = MathCheckinMode::None;
+  int demo_grade = 0;
 };
 
 class AcceleratorSession {
@@ -90,6 +91,7 @@ class AcceleratorSession {
 
   // Navigation & local UI interactions (non-network or starts an AsyncRequestSpec).
   std::optional<AsyncRequestSpec> openToday();
+  std::optional<AsyncRequestSpec> selectDemo(int grade);
   std::optional<AsyncRequestSpec> openCards(const std::string& subject = "");
   std::optional<AsyncRequestSpec> openQuestions(const std::string& subject = "");
   std::optional<AsyncRequestSpec> openCheckin();
@@ -134,6 +136,7 @@ class AcceleratorSession {
   uint64_t background_seq_ = 0;
   AsyncOpKind active_op_ = AsyncOpKind::None;
 
+  int demo_grade_ = 0;
   std::string subject_filter_;
   std::optional<SummarySnapshot> summary_;
   std::vector<SubjectOption> subjects_;

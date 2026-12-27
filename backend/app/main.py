@@ -303,6 +303,7 @@ def _handle_accelerator_proxy(
     subject: str | None,
     authorization: str | None,
     store: Store,
+    demo: str | None = None,
 ) -> JSONResponse:
     try:
         cfg = _verify_accelerator_device_child(child_id, authorization, store)
@@ -319,6 +320,10 @@ def _handle_accelerator_proxy(
             content={"error": msg},
             headers={"Cache-Control": "private, no-store"},
         )
+    try:
+        cfg, grade = accelerator_proxy.validation_profile(cfg, demo)
+    except ValueError:
+        return JSONResponse(status_code=403, content={"error": "测试档案不可用"})
     status_code, payload = accelerator_proxy.forward_accelerator_request(
         cfg,
         method=method,
@@ -327,6 +332,12 @@ def _handle_accelerator_proxy(
         raw_body=raw_body,
         transport=getattr(app.state, "accelerator_transport", None),
     )
+    payload.pop("demoGrade", None)
+    if grade and status_code == 200:
+        expected = "child_main" if grade == 9 else f"demo{grade}"
+        if payload.get("student") != expected or payload.get("grade") != f"grade{grade}":
+            return JSONResponse(status_code=502, content={"error": "测试档案不匹配"})
+        payload["demoGrade"] = grade
     return JSONResponse(
         status_code=status_code,
         content=payload,
@@ -341,12 +352,13 @@ def _handle_accelerator_proxy(
 def device_accelerator_get(
     child_id: str,
     action: str,
+    demo: str | None = None,
     subject: str | None = None,
     authorization: str | None = Header(default=None),
     store: Store = Depends(get_store),
 ) -> JSONResponse:
     return _handle_accelerator_proxy(
-        child_id, action, "GET", b"", subject, authorization, store
+        child_id, action, "GET", b"", subject, authorization, store, demo
     )
 
 
@@ -358,13 +370,14 @@ async def device_accelerator_post(
     child_id: str,
     action: str,
     request: Request,
+    demo: str | None = None,
     authorization: str | None = Header(default=None),
     store: Store = Depends(get_store),
 ) -> JSONResponse:
     raw_body = await request.body()
     # The adapter performs synchronous database and upstream HTTP calls.
     return await run_in_threadpool(
-        _handle_accelerator_proxy, child_id, action, "POST", raw_body, None, authorization, store
+        _handle_accelerator_proxy, child_id, action, "POST", raw_body, None, authorization, store, demo
     )
 
 

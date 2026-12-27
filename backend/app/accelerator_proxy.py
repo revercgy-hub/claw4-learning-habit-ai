@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Optional
 from urllib.parse import urlencode, urlparse
 
@@ -141,3 +141,18 @@ def forward_accelerator_request(
         return 502, {"error": "学习加速器响应结构异常"}
 
     return resp.status_code, payload
+
+
+def validation_profile(cfg: AcceleratorProxyConfig, demo: str | None):
+    """Only the isolated validation gateway may route to synthetic siblings."""
+    if not (os.getenv("CLAW4_VALIDATION_ACCELERATOR") == "1" and
+            os.getenv("CLAW4_SYNTHETIC_ROSTER") == "1" and
+            cfg.base_url == "http://127.0.0.1:3104"):
+        if demo is not None:
+            raise ValueError("synthetic roster disabled")
+        return cfg, 0
+    key = "9" if demo is None else demo
+    ports = {"7": 3105, "8": 3106, "9": 3104}
+    if key not in ports:
+        raise ValueError("unknown synthetic profile")
+    return replace(cfg, base_url=f"http://127.0.0.1:{ports[key]}"), int(key)

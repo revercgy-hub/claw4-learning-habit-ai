@@ -309,6 +309,7 @@ bool ParseCourse(const JsonVal& obj, CourseLocation& out) {
 
 bool ParseSummaryRoot(const JsonVal& root, SummarySnapshot& out) {
   SummarySnapshot s;
+  if (Field(root, "demoGrade") && !IntField(root, "demoGrade", s.demo_grade, 7, 9)) return false;
   if (!StrField(root, "student", s.student, false, 128) ||
       !StrField(root, "name", s.name, false, 128) ||
       !StrField(root, "grade", s.grade, false, 16) || !IsValidGrade(s.grade) ||

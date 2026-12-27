@@ -33,6 +33,7 @@ class AcceleratorClient {
   static std::string FamilyBackendRoutePrefix(const std::string& child_id);
   static bool IsSafeEndpointUrl(const std::string& url);
 
+  void setDemoGrade(int grade) { demo_grade_ = grade; }
   void setBearerToken(std::string token) { bearer_token_ = std::move(token); }
   const std::string& bearerToken() const { return bearer_token_; }
   void clearBearerToken() { bearer_token_.clear(); }
@@ -66,6 +67,7 @@ class AcceleratorClient {
   std::string base_url_;
   std::string route_prefix_;
   int64_t timeout_ms_;
+  int demo_grade_ = 0;
   std::string bearer_token_;
 };
 

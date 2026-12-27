@@ -332,6 +332,9 @@ int main(int argc, char** argv) {
           case Act::CloseLearningPanel:
             page_sel.Close(PreviewPage::Learning);
             break;
+          case Act::DemoSeven: pending_req = session.selectDemo(7); break;
+          case Act::DemoEight: pending_req = session.selectDemo(8); break;
+          case Act::DemoNine: pending_req = session.selectDemo(9); break;
           case Act::BackToHome:
             pending_req = session.openToday();
             break;
@@ -388,7 +391,7 @@ int main(int argc, char** argv) {
             break;
           case Act::PromptOffline0:
           case Act::PromptOffline1:
-          case Act::PromptOffline2: {
+          case Act::PromptOffline2: case Act::PromptOffline3: {
             const std::size_t idx =
                 static_cast<std::size_t>(act) -
                 static_cast<std::size_t>(Act::PromptOffline0);
@@ -441,6 +444,7 @@ int main(int argc, char** argv) {
     auto read = client.fetchQuestion(late.subject, lesson);
     assert(read.ok());
     // Deliver the original GET only after Back has superseded its sequence.
+    assert(std::string(lv_label_get_text(widgets.nav_label)) == "返回首页");
     ClickButton(widgets.nav_btn);
     assert(pending_req && !session.completeLesson(late.seq, read, &lesson));
     assert(client.fetchToday(today).ok());
@@ -519,6 +523,8 @@ int main(int argc, char** argv) {
   assert(pending_req && pending_req->kind == AsyncOpKind::FetchToday);
   SummarySnapshot today_snap;
   assert(DecodeSummaryResponse(fixtures::kTodaySummaryV1, today_snap));
+  today_snap.demo_grade = 9;
+  today_snap.offline.push_back({"paper", "周末试卷", "1 张"});
   today_snap.counts.cards = 6;
   today_snap.counts.questions = 12;
   today_snap.completed_core_count = 1;
@@ -528,6 +534,19 @@ int main(int argc, char** argv) {
   assert(session.completeToday(pending_req->seq, {ErrorKind::None, 200, {}},
                                &today_snap));
   do_render();
+  assert(!lv_obj_has_flag(widgets.demo_buttons[0], LV_OBJ_FLAG_HIDDEN));
+  for (int grade : {7, 8, 9}) {
+    ClickButton(widgets.demo_buttons[grade - 7]);
+    assert(pending_req && pending_req->demo_grade == grade && !session.summary());
+    assert(!session.selectDemo(7));
+    today_snap.demo_grade = grade;
+    today_snap.grade = "grade" + std::to_string(grade);
+    today_snap.semester_key = std::to_string(grade) + "-1";
+    assert(session.completeToday(pending_req->seq, {}, &today_snap));
+    do_render();
+    assert(std::string(lv_label_get_text(widgets.hero_date)).find(
+        FormatGradeSemesterLabel(today_snap.grade, today_snap.semester_key)) != std::string::npos);
+  }
   SaveRawRgb(out_dir, "01_today_home");
 
   std::size_t missing_glyphs = 0;
@@ -584,6 +603,7 @@ int main(int argc, char** argv) {
   do_render();
 
   // Navigate back to Today
+  assert(std::string(lv_label_get_text(widgets.nav_label)) == "返回首页");
   ClickButton(widgets.nav_btn);
   assert(session.mode() == ScreenMode::Today && pending_req.has_value());
   assert(session.completeToday(pending_req->seq, {ErrorKind::None, 200, {}},
@@ -636,6 +656,7 @@ int main(int argc, char** argv) {
   AssertInside720(widgets.q_submit_btn);
 
   // Back to Today -> Open Daily Check-in
+  assert(std::string(lv_label_get_text(widgets.nav_label)) == "返回首页");
   ClickButton(widgets.nav_btn);
   assert(session.completeToday(pending_req->seq, {ErrorKind::None, 200, {}},
                                &today_snap));
@@ -657,6 +678,11 @@ int main(int argc, char** argv) {
                                &today_snap));
   do_render();
   SaveRawRgb(out_dir, "06_checkin_overview");
+
+  ClickButton(widgets.chk_offline_rows[3]);
+  assert(session.pendingCheckinTaskId() == "paper");
+  session.cancelCheckinPrompt();
+  do_render();
 
   // Click offline math row -> opens normal/hard confirmation modal
   ClickButton(widgets.chk_offline_rows[2]);
@@ -688,6 +714,7 @@ int main(int argc, char** argv) {
   LessonResponse complex;
   assert(DecodeQuestionsResponse(fixtures::kQuestion4OptionsComplexFormula, complex));
   for (int i = 0; i <= cycles; ++i) {
+    assert(std::string(lv_label_get_text(widgets.nav_label)) == "返回首页");
     ClickButton(widgets.nav_btn);
     assert(session.completeToday(pending_req->seq, {}, &today_snap));
     do_render();

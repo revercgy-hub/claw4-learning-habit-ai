@@ -75,6 +75,7 @@ struct DailyGoals {
 };
 
 struct SummarySnapshot {
+  int demo_grade = 0;  // Only advertised by the isolated synthetic gateway.
   std::string student;
   std::string name;
   std::string grade;        // "grade7" | "grade8" | "grade9"

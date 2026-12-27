@@ -75,7 +75,7 @@ class Claw4Display final : public LcdDisplay {
                 lv_obj_add_flag(chat_button_, LV_OBJ_FLAG_HIDDEN);
             } else {
                 const bool interrupt = mode == ChatButtonMode::Interrupt;
-                const char* label = mode == ChatButtonMode::Start ? "开始对话" :
+                const char* label = mode == ChatButtonMode::Start ? "小智对话" :
                                     interrupt ? "打断对话" : "继续听我说";
                 lv_label_set_text(chat_button_label_, label);
                 lv_label_set_text(chat_button_icon_, interrupt ? MATERIAL_SYMBOLS_STOP : MATERIAL_SYMBOLS_MIC);
@@ -152,9 +152,53 @@ class Claw4Display final : public LcdDisplay {
             lv_obj_set_style_text_color(speaker_label_, lv_color_hex(0x32544B), LV_PART_MAIN);
         }
         if (!chat_button_) {
-            chat_button_ = lv_button_create(lv_obj_get_parent(bottom_bar_));
-            lv_obj_set_size(chat_button_, 226, 64);
-            lv_obj_align(chat_button_, LV_ALIGN_BOTTOM_MID, 0, -182);
+            auto* home = lv_obj_get_parent(bottom_bar_);
+            auto* settings = lv_button_create(home);
+            lv_obj_set_size(settings, 324, 76);
+            lv_obj_align(settings, LV_ALIGN_BOTTOM_MID, 172, -182);
+            ChatColor(settings, 0x405B77);
+            lv_obj_set_style_radius(settings, 27, LV_PART_MAIN);
+            auto* caption = lv_label_create(settings);
+            lv_label_set_text(caption, "设置");
+            Claw4UiSetTextSize(caption, 282);
+            lv_obj_center(caption);
+
+            auto* panel = lv_obj_create(home);
+            lv_obj_set_size(panel, 596, 212);
+            lv_obj_align(panel, LV_ALIGN_TOP_MID, 0, 216);
+            lv_obj_remove_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_add_flag(panel, LV_OBJ_FLAG_HIDDEN);
+            ChatColor(panel, 0xFFFDF7);
+            auto* title = lv_label_create(panel);
+            Claw4UiSetTextSize(title);
+            lv_label_set_text(title, "屏幕亮度  ·  本次使用");
+            lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
+            for (int level : {30, 65, 95}) {
+                auto* choice = lv_button_create(panel);
+                lv_obj_set_size(choice, 158, 76);
+                lv_obj_align(choice, LV_ALIGN_BOTTOM_MID, level == 30 ? -182 : level == 65 ? 0 : 182, -10);
+                ChatColor(choice, 0x405B77);
+                auto* label = lv_label_create(choice);
+                Claw4UiSetTextSize(label);
+                lv_label_set_text_fmt(label, "%d%%", level);
+                lv_obj_center(label);
+                lv_obj_add_event_cb(choice, [](lv_event_t* e) {
+                    const auto value = reinterpret_cast<intptr_t>(lv_event_get_user_data(e));
+                    if (auto* light = Board::GetInstance().GetBacklight())
+                        light->SetBrightness(value, false);
+                    lv_obj_add_flag(lv_obj_get_parent(lv_event_get_target_obj(e)), LV_OBJ_FLAG_HIDDEN);
+                }, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(level)));
+            }
+            lv_obj_add_event_cb(settings, [](lv_event_t* e) {
+                auto* sheet = static_cast<lv_obj_t*>(lv_event_get_user_data(e));
+                if (lv_obj_has_flag(sheet, LV_OBJ_FLAG_HIDDEN)) {
+                    lv_obj_move_foreground(sheet);
+                    lv_obj_remove_flag(sheet, LV_OBJ_FLAG_HIDDEN);
+                } else lv_obj_add_flag(sheet, LV_OBJ_FLAG_HIDDEN);
+            }, LV_EVENT_CLICKED, panel);
+            chat_button_ = lv_button_create(home);
+            lv_obj_set_size(chat_button_, 324, 76);
+            lv_obj_align(chat_button_, LV_ALIGN_BOTTOM_MID, -172, -182);
             lv_obj_set_style_pad_all(chat_button_, 0, LV_PART_MAIN);
             chat_button_icon_ = Claw4UiAddIcon(chat_button_, MATERIAL_SYMBOLS_STOP, 0xFFFFFF);
             lv_obj_align(chat_button_icon_, LV_ALIGN_LEFT_MID, 19, 0);

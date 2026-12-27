@@ -89,8 +89,11 @@ sync::HttpResponse AcceleratorClient::Perform(
     const std::string& method, const std::string& action_and_query,
     const std::string& body, bool& url_rejected) {
   url_rejected = false;
-  const std::string full_url =
-      JoinUrl(base_url_, route_prefix_, action_and_query);
+  std::string full_url = JoinUrl(base_url_, route_prefix_, action_and_query);
+  if (demo_grade_) {
+    full_url += (action_and_query.find('?') == std::string::npos ? "?demo=" : "&demo=");
+    full_url += std::to_string(demo_grade_);
+  }
   if (!IsSafeEndpointUrl(full_url)) {
     url_rejected = true;
     return {};

@@ -371,8 +371,8 @@ void Handle(Tap tap) {
       lvgl_port_unlock();
     }
   } else if (tap == Tap::ShowAccelerator) {
-    r.show_accelerator = true;
-    if (r.paired && !r.accel.summary().has_value() && !r.accel.busy()) {
+    r.show_accelerator = r.paired;
+    if (r.paired && !r.accel.busy()) {
       DispatchAcceleratorSpec(r, r.accel.openToday());
     }
   } else if (r.ready) {
@@ -444,6 +444,9 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
   std::optional<accelerator::AsyncRequestSpec> spec;
   using Act = v6::AcceleratorUiAction;
   switch (act) {
+    case Act::DemoSeven: spec = r.accel.selectDemo(7); break;
+    case Act::DemoEight: spec = r.accel.selectDemo(8); break;
+    case Act::DemoNine: spec = r.accel.selectDemo(9); break;
     case Act::BackToHome:
       spec = r.accel.openToday();
       break;
@@ -509,7 +512,7 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
       break;
     case Act::PromptOffline0:
     case Act::PromptOffline1:
-    case Act::PromptOffline2: {
+    case Act::PromptOffline2: case Act::PromptOffline3: {
       const std::size_t idx = static_cast<std::size_t>(act) -
                               static_cast<std::size_t>(Act::PromptOffline0);
       if (r.accel.summary().has_value() &&
@@ -595,9 +598,10 @@ lv_obj_t* Button(lv_obj_t* parent, const char* title, Tap tap,
 void Claw4LearningPreviewSetup(lv_obj_t* parent) {
   Claw4LearningPairingBegin();
   if (host_panel || !lvgl_port_lock(1000)) return;
-  auto* entry = Claw4UiShortcut(parent, 370, "学习", MATERIAL_SYMBOLS_EDIT_SQUARE, 0xE7F6EC, 0xBFE6D2);
+  auto* entry = Claw4UiShortcut(parent, 370, "学习打卡", MATERIAL_SYMBOLS_EDIT_SQUARE, 0xE7F6EC, 0xBFE6D2);
   lv_obj_add_event_cb(entry, [](lv_event_t*) {
     ESP_LOGI(kTag, "LEARNING_ENTRY");
+    Application::GetInstance().Schedule([] { Handle(Tap::ShowAccelerator); });
     Claw4PreviewOpen(PreviewPage::Learning);
   }, LV_EVENT_CLICKED, nullptr);
 
