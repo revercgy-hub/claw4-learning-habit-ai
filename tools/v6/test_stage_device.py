@@ -133,6 +133,10 @@ class TimerPreviewStageTests(unittest.TestCase):
             (main / "application.h").write_text('    void SendMcpMessage(const std::string& payload);\n')
             (main / "application.cc").write_text('void Application::ResetProtocol() {\n}')
             files = stage_device.stage_learning_preview(root)
+            for component in ("client", "codec", "session", "text"):
+                name = f"accelerator/accelerator_{component}.cpp"
+                self.assertIn(name, files)
+                self.assertIn(f'"claw4_learning_core/{name}"', cmake.read_text())
             for name, digest in files.items():
                 path = main / "claw4_learning_core" / name
                 self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
