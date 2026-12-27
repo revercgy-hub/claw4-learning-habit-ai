@@ -4,7 +4,7 @@
 
 [启动指令](START_HERE.md) · [任务与验收](https://github.com/revercgy-hub/claw4-learning-habit-ai/issues/1) · [原交付报告](https://github.com/revercgy-hub/claw4-learning-habit-ai/issues/1#issuecomment-8109068250)
 
-设备端 `main` 已包含协议适配 `9b8b73b5` 和 LVGL 集成 `60627c28`。配套学习加速器从 `main` 拉取，包含 `8d05136`。本条更新学习加速器专项的接手基线和顺序，不改变其他项目的授权与验收记录。
+当前基线包含设备端 82d81142 和加速器 7cae568。[跨主机启动与测试步骤](FAMILY_NAS.md) 优先于历史启动说明。家庭代理已增加可选学生映射，HOST 88 项后端和 279 项 V6 通过。下一步用原配对设备完成 M2-LA-10 长稳与交互验证，另行完成固件家庭名单选择和正式身份网关。不要把验证代理连到真实家庭档案。
 
 | 阶段 | 当前证据与后续安排 |
 |---|---|

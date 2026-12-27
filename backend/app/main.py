@@ -304,6 +304,7 @@ def _handle_accelerator_proxy(
     authorization: str | None,
     store: Store,
     demo: str | None = None,
+    student: str | None = None,
 ) -> JSONResponse:
     try:
         cfg = _verify_accelerator_device_child(child_id, authorization, store)
@@ -329,6 +330,7 @@ def _handle_accelerator_proxy(
         method=method,
         action=action,
         subject=subject,
+        student=student,
         raw_body=raw_body,
         transport=getattr(app.state, "accelerator_transport", None),
     )
@@ -353,12 +355,13 @@ def device_accelerator_get(
     child_id: str,
     action: str,
     demo: str | None = None,
+    student: str | None = None,
     subject: str | None = None,
     authorization: str | None = Header(default=None),
     store: Store = Depends(get_store),
 ) -> JSONResponse:
     return _handle_accelerator_proxy(
-        child_id, action, "GET", b"", subject, authorization, store, demo
+        child_id, action, "GET", b"", subject, authorization, store, demo, student
     )
 
 
@@ -371,13 +374,14 @@ async def device_accelerator_post(
     action: str,
     request: Request,
     demo: str | None = None,
+    student: str | None = None,
     authorization: str | None = Header(default=None),
     store: Store = Depends(get_store),
 ) -> JSONResponse:
     raw_body = await request.body()
     # The adapter performs synchronous database and upstream HTTP calls.
     return await run_in_threadpool(
-        _handle_accelerator_proxy, child_id, action, "POST", raw_body, None, authorization, store, demo
+        _handle_accelerator_proxy, child_id, action, "POST", raw_body, None, authorization, store, demo, student
     )
 
 

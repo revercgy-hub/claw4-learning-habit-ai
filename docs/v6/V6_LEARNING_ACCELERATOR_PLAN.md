@@ -2,7 +2,7 @@
 
 ## 当前入口
 
-两仓库从 `main` 拉取。参见 [接手指令](START_HERE.md) 和 [V6 看板](V6_TASK_BOARD.md)。以下设计正文保留开发时的分支与历史快照。
+两仓库从 `main` 拉取。当前家庭代理与设备验证步骤见 [异机联调](FAMILY_NAS.md)。参见 [接手指令](START_HERE.md) 和 [V6 看板](V6_TASK_BOARD.md)。以下设计正文保留开发时的分支与历史快照。
 
 关联需求：[Issue #1 `[V6 学习终端] 接入学习加速器：按教材章节同步闪卡、刷题与每日打卡（AI 开发交接）`](https://github.com/revercgy-hub/claw4-learning-habit-ai/issues/1)
 原始设计基线：`codex/v6-windows-local @ d6b7e92dbb8f419a79b54a2ea24228ed03d048a9`
