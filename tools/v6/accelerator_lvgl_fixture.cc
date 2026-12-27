@@ -35,6 +35,7 @@ constexpr int kHeight = 720;
 std::vector<uint8_t> g_framebuf(kWidth * kHeight * 3, 0);
 std::vector<uint8_t> g_drawbuf(kWidth * 80 * 3, 0);
 const lv_font_t* g_chinese_font = nullptr;
+const lv_font_t* g_reading_font = nullptr;
 uint64_t g_tick_ms = 0;
 
 void FlushCb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
@@ -55,7 +56,7 @@ void FlushCb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
 }
 
 void StyleChineseFont(lv_obj_t* label, int scale) {
-  lv_obj_set_style_text_font(label, g_chinese_font, LV_PART_MAIN);
+  lv_obj_set_style_text_font(label, scale == 384 ? g_reading_font : g_chinese_font, LV_PART_MAIN);
   if (scale != 256) {
     // Keep layout crisp on host software renderer; device uses transform scale
     // with identical bounding geometry.
@@ -297,6 +298,15 @@ int main(int argc, char** argv) {
   auto* font_created = LoadEsp32CbinFontOnHost(font_bytes.data());
   assert(font_created != nullptr);
   g_chinese_font = font_created;
+  auto reading_path = font_path;
+  reading_path.replace(reading_path.rfind("20_4.bin"), 8, "30_4.bin");
+  std::ifstream reading(reading_path, std::ios::binary | std::ios::ate);
+  assert(reading.good());
+  std::vector<uint8_t> large(static_cast<std::size_t>(reading.tellg()));
+  reading.seekg(0);
+  reading.read(reinterpret_cast<char*>(large.data()), large.size());
+  g_reading_font = LoadEsp32CbinFontOnHost(large.data());
+  assert(g_reading_font && g_reading_font->line_height > g_chinese_font->line_height);
 
   // Background simulating Claw4 top backdrop over home screen
   lv_obj_t* scr = lv_screen_active();
@@ -341,6 +351,8 @@ int main(int argc, char** argv) {
           case Act::Refresh:
             pending_req = session.refreshCurrent();
             break;
+          case Act::OpenReview: pending_req = session.openReview(false); break;
+          case Act::NextReview: pending_req = session.openReview(true); break;
           case Act::OpenCards:
             pending_req = session.openCards(session.subjectFilter());
             break;
@@ -548,6 +560,22 @@ int main(int argc, char** argv) {
         FormatGradeSemesterLabel(today_snap.grade, today_snap.semester_key)) != std::string::npos);
   }
   SaveRawRgb(out_dir, "01_today_home");
+  ClickButton(widgets.review_entry);
+  assert(pending_req && pending_req->subject == "mistakes-0");
+  LessonResponse wrong;
+  assert(DecodeCardsResponse(fixtures::kCardMathBeishida, wrong));
+  wrong.summary = today_snap;
+  assert(session.completeLesson(pending_req->seq, {}, &wrong));
+  do_render();
+  ClickButton(widgets.flip_btn);
+  assert(lv_obj_has_flag(widgets.rate_row, LV_OBJ_FLAG_HIDDEN));
+  assert(!session.rateCard(CardRating::Good));
+  ClickButton(widgets.review_next);
+  assert(pending_req && pending_req->subject == "mistakes-1");
+  ClickButton(widgets.nav_btn);
+  assert(session.subjectFilter().empty());
+  assert(session.completeToday(pending_req->seq, {}, &today_snap));
+  do_render();
 
   std::size_t missing_glyphs = 0;
   const std::size_t widget_count = CountObjTree(widgets.root, missing_glyphs);

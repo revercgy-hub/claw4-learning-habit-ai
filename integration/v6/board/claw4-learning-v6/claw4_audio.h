@@ -12,6 +12,16 @@ class Claw4Audio final : public AudioCodec {
 public:
     explicit Claw4Audio(std::function<void(bool)> amplifier);
     // Electrical TX reference session; XiaoZhi retains playback and wake ownership.
+    // The upstream persistent setter writes NVS. Local preview changes are volatile.
+    void PreviewVolume(int value) { preview_volume_.store(value); }
+    int PreviewVolume() const {
+        int value = preview_volume_.load();
+        return value < 0 ? output_volume() : value;
+    }
+    void SetOutputVolume(int value) override {
+        AudioCodec::SetOutputVolume(value);
+        preview_volume_.store(-1);
+    }
     void BeginReferenceSession();
     void EndReferenceSession();
     void EnableInput(bool enable) override;
@@ -27,6 +37,7 @@ private:
     // an idle gap so an old reference cannot survive indefinitely.
     static constexpr int64_t kReferenceIdleResetUs = 250000;
     std::function<void(bool)> amplifier_;
+    std::atomic<int> preview_volume_{-1};
     std::mutex input_mutex_;
     std::mutex output_mutex_;
     std::mutex reference_mutex_;

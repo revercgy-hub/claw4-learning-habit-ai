@@ -317,15 +317,17 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
                             LV_PART_INDICATOR);
 
   w.checkin_banner =
-      MakeBtn(w.today_view, "", 0, 462, 648, 96, kMint, kInk, slot,
+      MakeBtn(w.today_view, "", 0, 462, 400, 96, kMint, kInk, slot,
               AcceleratorUiAction::OpenCheckin, style_text, 256);
-  MakeLabel(w.checkin_banner, "日常任务与周末试卷", 26, 28, kInk,
-            style_text, 290, 380);
-  w.checkin_streak_label = MakeLabel(w.checkin_banner, "连续 0 天  >", 420, 30,
-                                     kTealDark, style_text, 276, 204);
+  MakeLabel(w.checkin_banner, "日常任务与周末试卷", 22, 12, kInk,
+            style_text, 256, 356);
+  w.checkin_streak_label = MakeLabel(w.checkin_banner, "连续 0 天  >", 16, 51,
+                                     kTealDark, style_text, 256, 360);
   lv_obj_set_style_text_align(w.checkin_streak_label, LV_TEXT_ALIGN_RIGHT,
                               LV_PART_MAIN);
 
+  w.review_entry = MakeBtn(w.today_view, "错题复习", 416, 462, 232, 96, kLilac,
+                           kInk, slot, AcceleratorUiAction::OpenReview, style_text, 320);
   // --- Shared Subject Filter Bar for Cards & Questions (y: 78..130) ---
   w.lesson_bar = lv_obj_create(w.root);
   StyleSurface(w.lesson_bar, kPaper, 0);
@@ -366,17 +368,19 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   lv_obj_set_style_pad_row(w.card_paper, 14, LV_PART_MAIN);
   lv_obj_set_scroll_dir(w.card_paper, LV_DIR_VER);
 
-  w.card_meta = MakeLabel(w.card_paper, "", 0, 0, kTeal, style_text, 244, 590);
-  w.card_front = MakeLabel(w.card_paper, "", 0, 0, kInk, style_text, 296, 590);
+  w.card_meta = MakeLabel(w.card_paper, "", 0, 0, kTeal, style_text, 256, 590);
+  w.card_front = MakeLabel(w.card_paper, "", 0, 0, kInk, style_text, 384, 590);
   w.card_divider = lv_obj_create(w.card_paper);
   StyleSurface(w.card_divider, kBorder, 0);
   lv_obj_set_size(w.card_divider, 590, 2);
   w.card_back =
-      MakeLabel(w.card_paper, "", 0, 0, kTealDark, style_text, 276, 590);
+      MakeLabel(w.card_paper, "", 0, 0, kTealDark, style_text, 384, 590);
 
   w.flip_btn = MakeBtn(w.cards_view, "翻看答案", 0, 438, 648, 74, kTeal,
                        0xFFFFFF, slot, AcceleratorUiAction::FlipCard,
-                       style_text, 296);
+                       style_text, 296, &w.flip_label);
+  w.review_next = MakeBtn(w.cards_view, "下一道错题", 0, 438, 648, 74, kTealDark,
+                          kWhite, slot, AcceleratorUiAction::NextReview, style_text, 296);
 
   w.rate_row = lv_obj_create(w.cards_view);
   StyleSurface(w.rate_row, kPaper, 0);
@@ -418,8 +422,8 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   lv_obj_set_style_pad_row(w.q_scroll, 10, LV_PART_MAIN);
   lv_obj_set_scroll_dir(w.q_scroll, LV_DIR_VER);
 
-  w.q_meta = MakeLabel(w.q_scroll, "", 0, 0, kTeal, style_text, 240, 596);
-  w.q_stem = MakeLabel(w.q_scroll, "", 0, 0, kInk, style_text, 276, 596);
+  w.q_meta = MakeLabel(w.q_scroll, "", 0, 0, kTeal, style_text, 256, 596);
+  w.q_stem = MakeLabel(w.q_scroll, "", 0, 0, kInk, style_text, 384, 596);
 
   w.q_explain_box = lv_obj_create(w.q_scroll);
   StyleSurface(w.q_explain_box, kMintSoft, 14, 1, kBorder);
@@ -431,7 +435,7 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   w.q_explain_title =
       MakeLabel(w.q_explain_box, "", 0, 0, kTealDark, style_text, 264, 564);
   w.q_explain_body =
-      MakeLabel(w.q_explain_box, "", 0, 0, kInk, style_text, 248, 564);
+      MakeLabel(w.q_explain_box, "", 0, 0, kInk, style_text, 384, 564);
 
   const AcceleratorUiAction opt_actions[4] = {
       AcceleratorUiAction::Option0,
@@ -448,7 +452,7 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
     lv_obj_set_style_pad_ver(btn, 12, LV_PART_MAIN);
     lv_obj_set_style_pad_hor(btn, 16, LV_PART_MAIN);
 
-    auto* lbl = MakeLabel(btn, "", 0, 0, kInk, style_text, 256, 558);
+    auto* lbl = MakeLabel(btn, "", 0, 0, kInk, style_text, 384, 558);
     w.q_opt_btns[i] = btn;
     w.q_opt_labels[i] = lbl;
 
@@ -582,7 +586,7 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
   SetEnabled(w.focus_mode_btn, !busy);
 
   if (mode != ScreenMode::Today) {
-    SetText(w.title_label, ModeLabel(mode));
+    SetText(w.title_label, session.reviewingMistakes() ? "错题复习" : ModeLabel(mode));
   } else if (sum.has_value()) {
     std::string learner_hdr =
         sum->name + " · " +
@@ -706,6 +710,7 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
     SetEnabled(w.cards_tile, !busy);
     SetEnabled(w.questions_tile, !busy);
     SetEnabled(w.checkin_banner, !busy);
+    SetEnabled(w.review_entry, !busy && !session.writeUncertain());
     return;
   }
 
@@ -808,9 +813,19 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
   SetText(w.lesson_progress_label, prog_buf);
 
   if (mode == ScreenMode::Cards) {
+    const bool review = session.reviewingMistakes();
+    SetVisible(w.review_next, false);
+    SetVisible(w.lesson_bar, !review);
+    SetText(w.flip_label, review ? "查看答案与解析" : "翻看答案");
     const auto& card = session.currentCard();
     if (!card.has_value()) {
       SetVisible(w.status_box, true);
+      if (review) {
+        SetText(w.status_title, busy ? "正在读取错题" : "当前范围没有更多错题");
+        SetText(w.status_detail, "只显示当前学生、当前教材范围内未掌握的错题。");
+        SetText(w.status_action_label, "返回今日学习");
+        return;
+      }
       SetText(w.status_title,
               busy ? "正在获取记忆闪卡..." : "当前范围暂无可用闪卡");
       SetText(w.status_detail,
@@ -825,7 +840,10 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
                        " · " + card->subject + " · " + card->course.edition +
                        " · " + (card->review ? "到期复习" : "新卡") + "\n" +
                        card->course.unit + " · " + card->course.name;
+    if (review) meta = "错题复习  " + card->tag + "  ·  " + card->subject + "  ·  " + card->course.unit;
     SetText(w.card_meta, meta.c_str());
+    SetVisible(w.review_next, review && (session.cardFlipped() || card->formula_unsupported));
+    SetEnabled(w.review_next, !busy);
 
     if (card->formula_unsupported) {
       SetText(w.card_front,
@@ -837,6 +855,8 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
       return;
     }
 
+    if (card->display_front != lv_label_get_text(w.card_front))
+      lv_obj_scroll_to_y(w.card_paper, 0, LV_ANIM_OFF);
     SetText(w.card_front, card->display_front.c_str());
     const bool flipped = session.cardFlipped();
     SetVisible(w.card_divider, flipped);
@@ -846,9 +866,9 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
     }
     SetVisible(w.flip_btn, !flipped);
     SetEnabled(w.flip_btn, !busy);
-    SetVisible(w.rate_row, flipped);
+    SetVisible(w.rate_row, flipped && !review);
 
-    if (flipped) {
+    if (flipped && !review) {
       const std::string labels[4] = {
           "忘记了\n" + card->intervals.again,
           "困难\n" + card->intervals.hard,
@@ -891,6 +911,8 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
       return;
     }
 
+    if (q->display_stem != lv_label_get_text(w.q_stem))
+      lv_obj_scroll_to_y(w.q_scroll, 0, LV_ANIM_OFF);
     SetText(w.q_stem, q->display_stem.c_str());
     const auto& res = session.answerResult();
     SetVisible(w.q_explain_box, res.has_value());

@@ -69,6 +69,7 @@ class TimerPreviewStageTests(unittest.TestCase):
             self.assertIn("clock_update_result == 0", ota.read_text())
             self.assertIn("if(CONFIG_CLAW4_TIMER_PREVIEW)", (main / "CMakeLists.txt").read_text())
             self.assertIn("font_noto_sans_common_20_4.bin", cmake.read_text())
+            self.assertIn("font_noto_sans_common_30_4.bin", cmake.read_text())
             self.assertIn("EMBED_FILES ${LANG_SOUNDS} ${COMMON_SOUNDS} ${CLAW4_UI_FONT}", cmake.read_text())
             self.assertIn("!CLAW4_M0_DIAGNOSTICS", (main / "Kconfig.projbuild").read_text())
             source = (main / "application.cc").read_text(encoding="utf-8")

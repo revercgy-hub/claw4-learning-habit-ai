@@ -101,6 +101,8 @@ class AcceleratorSession {
   std::optional<AsyncRequestSpec> pollBackgroundSummary();
 
   std::optional<AsyncRequestSpec> selectSubject(const std::string& subject);
+  bool reviewingMistakes() const { return mode_ == ScreenMode::Cards && subject_filter_.rfind("mistakes-", 0) == 0; }
+  std::optional<AsyncRequestSpec> openReview(bool advance);
   bool flipCard();
   std::optional<AsyncRequestSpec> rateCard(CardRating rating);
 
@@ -136,6 +138,7 @@ class AcceleratorSession {
   uint64_t background_seq_ = 0;
   AsyncOpKind active_op_ = AsyncOpKind::None;
 
+  unsigned review_index_ = 0;
   int demo_grade_ = 0;
   std::string subject_filter_;
   std::optional<SummarySnapshot> summary_;

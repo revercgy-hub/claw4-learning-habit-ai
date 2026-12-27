@@ -568,7 +568,7 @@ def stage_timer_preview(destination):
         destination / 'main/CMakeLists.txt',
         'idf_component_register(SRCS ${SOURCES}',
         'if(CONFIG_CLAW4_TIMER_PREVIEW)\n'
-        '    set(CLAW4_UI_FONT "${PROJECT_DIR}/managed_components/78__xiaozhi-fonts/cbin/font_noto_sans_common_20_4.bin")\n'
+        '    set(CLAW4_UI_FONT "${PROJECT_DIR}/managed_components/78__xiaozhi-fonts/cbin/font_noto_sans_common_20_4.bin" "${PROJECT_DIR}/managed_components/78__xiaozhi-fonts/cbin/font_noto_sans_common_30_4.bin")\n'
         'endif()\n'
         'idf_component_register(SRCS ${SOURCES}',
     )

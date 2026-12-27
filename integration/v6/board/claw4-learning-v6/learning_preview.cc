@@ -462,6 +462,8 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
         spec = r.accel.refreshCurrent();
       }
       break;
+    case Act::OpenReview: spec = r.accel.openReview(false); break;
+    case Act::NextReview: spec = r.accel.openReview(true); break;
     case Act::OpenCards:
       spec = r.accel.openCards(r.accel.subjectFilter());
       break;

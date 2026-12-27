@@ -18,6 +18,7 @@ namespace claw4::v6 {
 enum class AcceleratorUiAction : uint8_t {
   BackToHome = 0,
   Refresh,
+  OpenReview, NextReview,
   OpenCards,
   OpenQuestions,
   OpenCheckin,
@@ -105,6 +106,9 @@ struct AcceleratorLvglWidgets {
   lv_obj_t* card_front = nullptr;
   lv_obj_t* card_divider = nullptr;
   lv_obj_t* card_back = nullptr;
+  lv_obj_t* review_entry = nullptr;
+  lv_obj_t* review_next = nullptr;
+  lv_obj_t* flip_label = nullptr;
   lv_obj_t* flip_btn = nullptr;
   lv_obj_t* rate_row = nullptr;
   lv_obj_t* rate_btns[4]{};

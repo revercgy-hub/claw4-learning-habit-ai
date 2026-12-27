@@ -76,6 +76,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::openToday() {
   if (busy_ && !activeRead()) {
     return std::nullopt;
   }
+  if (reviewingMistakes()) subject_filter_.clear();
   mode_ = ScreenMode::Today;
   checkin_dialog_task_.clear();
   card_.reset();
@@ -211,6 +212,14 @@ std::optional<AsyncRequestSpec> AcceleratorSession::selectSubject(
   return std::nullopt;
 }
 
+std::optional<AsyncRequestSpec> AcceleratorSession::openReview(bool advance) {
+  if (busy_ || !configured_ || alarm_active_ || write_uncertain_) return std::nullopt;
+  if (advance && (!reviewingMistakes() || !card_ || (!card_flipped_ && !card_->formula_unsupported)))
+    return std::nullopt;
+  review_index_ = advance ? review_index_ + 1 : 0;
+  return openCards("mistakes-" + std::to_string(review_index_));
+}
+
 bool AcceleratorSession::flipCard() {
   if (alarm_active_ || busy_ || write_uncertain_ || mode_ != ScreenMode::Cards ||
       !card_.has_value() || card_->formula_unsupported) {
@@ -222,7 +231,7 @@ bool AcceleratorSession::flipCard() {
 
 std::optional<AsyncRequestSpec> AcceleratorSession::rateCard(
     CardRating rating) {
-  if (alarm_active_ || busy_ || write_uncertain_ || mode_ != ScreenMode::Cards ||
+  if (reviewingMistakes() || alarm_active_ || busy_ || write_uncertain_ || mode_ != ScreenMode::Cards ||
       !card_.has_value() || !card_flipped_ || card_->formula_unsupported ||
       !item_version_.valid()) {
     return std::nullopt;

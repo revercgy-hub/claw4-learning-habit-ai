@@ -72,7 +72,7 @@ class Claw4Display final : public LcdDisplay {
         if (chat_button_mode_ != mode) {
             chat_button_mode_ = mode;
             if (mode == ChatButtonMode::Hidden) {
-                lv_obj_add_flag(chat_button_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_add_state(chat_button_, LV_STATE_DISABLED);
             } else {
                 const bool interrupt = mode == ChatButtonMode::Interrupt;
                 const char* label = mode == ChatButtonMode::Start ? "小智对话" :
@@ -80,7 +80,7 @@ class Claw4Display final : public LcdDisplay {
                 lv_label_set_text(chat_button_label_, label);
                 lv_label_set_text(chat_button_icon_, interrupt ? MATERIAL_SYMBOLS_STOP : MATERIAL_SYMBOLS_MIC);
                 ChatColor(chat_button_, interrupt ? 0x75485E : 0x2E6D5D);
-                lv_obj_remove_flag(chat_button_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_remove_state(chat_button_, LV_STATE_DISABLED);
             }
         }
         lvgl_port_unlock();
@@ -90,6 +90,106 @@ class Claw4Display final : public LcdDisplay {
         lv_obj_set_style_bg_color(obj, lv_color_hex(color), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
     }
+    lv_obj_t *controls_ = nullptr, *sliders_[2]{}, *values_[2]{}, *delay_[3]{};
+    int dim_minutes_ = 0, restore_level_ = 65;
+    bool dimmed_ = false;
+
+    void UpdateDim() {
+        const bool dim = dim_minutes_ && !Claw4TimerPreviewIsRinging() &&
+            lv_display_get_inactive_time(display_) >= static_cast<uint32_t>(dim_minutes_ * 60000);
+        if (dim == dimmed_) return;
+        auto* light = Board::GetInstance().GetBacklight();
+        if (!light) return;
+        if (dim) restore_level_ = light->brightness();
+        light->SetBrightness(dim ? 10 : restore_level_, false);
+        dimmed_ = dim;
+    }
+
+    void ShowControls() {
+        auto* light = Board::GetInstance().GetBacklight();
+        auto* audio = static_cast<Claw4Audio*>(Board::GetInstance().GetAudioCodec());
+        if (!light || !audio || !controls_) return;
+        UpdateDim();
+        for (int i : {0, 1}) {
+            int value = i ? audio->PreviewVolume() : light->brightness();
+            lv_slider_set_value(sliders_[i], value, LV_ANIM_OFF);
+            lv_label_set_text_fmt(values_[i], "%d%%", value);
+        }
+        lv_obj_remove_flag(controls_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    void BuildControls() {
+        controls_ = lv_obj_create(lv_display_get_layer_top(display_));
+        lv_obj_set_size(controls_, 684, 664);
+        lv_obj_center(controls_);
+        lv_obj_set_style_pad_all(controls_, 30, 0);
+        lv_obj_set_style_radius(controls_, 32, 0);
+        lv_obj_remove_flag(controls_, LV_OBJ_FLAG_SCROLLABLE);
+        ChatColor(controls_, 0xF8FAFF);
+        auto text = [&](const char* str, int x, int y) {
+            auto* obj = lv_label_create(controls_);
+            Claw4UiSetTextSize(obj, 384);
+            lv_obj_set_style_text_color(obj, lv_color_hex(0x183D4C), 0);
+            lv_label_set_text(obj, str);
+            lv_obj_set_pos(obj, x, y);
+            return obj;
+        };
+        auto button = [&](const char* str, int x, int y) {
+            auto* obj = lv_button_create(controls_);
+            lv_obj_set_size(obj, 180, 70);
+            lv_obj_set_pos(obj, x, y);
+            ChatColor(obj, 0x365979);
+            auto* label = lv_label_create(obj);
+            Claw4UiSetTextSize(label, 384);
+            lv_label_set_text(label, str);
+            lv_obj_center(label);
+            return obj;
+        };
+        text("设备设置", 4, 10);
+        lv_obj_add_event_cb(button("返回首页", 434, 0), [](lv_event_t* e) {
+            lv_obj_add_flag(static_cast<lv_obj_t*>(lv_event_get_user_data(e)), LV_OBJ_FLAG_HIDDEN);
+        }, LV_EVENT_CLICKED, controls_);
+        for (int i : {0, 1}) {
+            const int y = 95 + 136 * i;
+            text(i ? "扬声器音量" : "屏幕亮度", 6, y);
+            values_[i] = text("", 510, y);
+            auto* slider = sliders_[i] = lv_slider_create(controls_);
+            lv_obj_set_size(slider, 550, 30);
+            lv_obj_set_pos(slider, 30, y + 66);
+            lv_obj_set_ext_click_area(slider, 16);
+            lv_slider_set_range(slider, i ? 0 : 10, 100);
+            lv_obj_add_event_cb(slider, [](lv_event_t* e) {
+                auto* self = static_cast<Claw4Display*>(lv_event_get_user_data(e));
+                auto* target = lv_event_get_target_obj(e);
+                const int value = lv_slider_get_value(target);
+                const bool sound = target == self->sliders_[1];
+                lv_label_set_text_fmt(self->values_[sound], "%d%%", value);
+                auto& board = Board::GetInstance();
+                if (sound) static_cast<Claw4Audio*>(board.GetAudioCodec())->PreviewVolume(value);
+                else board.GetBacklight()->SetBrightness(value, false);
+            }, LV_EVENT_VALUE_CHANGED, this);
+        }
+        text("无操作后调暗", 6, 372);
+        for (int i : {0, 1, 2}) {
+            delay_[i] = button(i == 0 ? "关闭" : i == 1 ? "1 分钟" : "5 分钟", 6 + 210 * i, 440);
+            if (!i) ChatColor(delay_[i], 0x157460);
+            lv_obj_add_event_cb(delay_[i], [](lv_event_t* e) {
+                auto* self = static_cast<Claw4Display*>(lv_event_get_user_data(e));
+                for (int j : {0, 1, 2}) {
+                    bool hit = lv_event_get_target_obj(e) == self->delay_[j];
+                    ChatColor(self->delay_[j], hit ? 0x157460 : 0x365979);
+                    if (hit) self->dim_minutes_ = j == 2 ? 5 : j;
+                }
+            }, LV_EVENT_CLICKED, this);
+        }
+        text("设置仅在本次开机有效", 6, 544);
+        lv_obj_add_flag(controls_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(Claw4PreviewPanelHost());
+        lv_timer_create([](lv_timer_t* timer) {
+            static_cast<Claw4Display*>(lv_timer_get_user_data(timer))->UpdateDim();
+        }, 500, this);
+    }
+
     void StyleChat() {
         if (!bottom_bar_ || !chat_message_label_ || !emoji_box_ || !lvgl_port_lock(1000)) return;
         ChatColor(container_, 0xE3EEF9);
@@ -114,23 +214,9 @@ class Claw4Display final : public LcdDisplay {
             Claw4UiSetTextSize(label, 314);
         }
 
-        ChatColor(emoji_box_, 0xFFFDF7);
-        lv_obj_set_size(emoji_box_, 216, 216);
-        lv_obj_set_style_radius(emoji_box_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(emoji_box_, 0, LV_PART_MAIN);
-        lv_obj_set_style_border_width(emoji_box_, 2, LV_PART_MAIN);
-        lv_obj_set_style_border_color(emoji_box_, lv_color_hex(0xBDD6D2), LV_PART_MAIN);
-        lv_obj_align(emoji_box_, LV_ALIGN_TOP_MID, 0, 212);
-        lv_obj_remove_flag(emoji_box_, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_center(emoji_label_);
-        lv_obj_set_style_text_color(emoji_label_, lv_color_hex(0x326C5D), LV_PART_MAIN);
-        for (auto* icon : {emoji_label_, emoji_image_}) {
-            const auto scale = icon == emoji_label_ ? 640 : 384;
-            lv_obj_set_style_transform_pivot_x(icon, lv_pct(50), LV_PART_MAIN);
-            lv_obj_set_style_transform_pivot_y(icon, lv_pct(50), LV_PART_MAIN);
-            lv_obj_set_style_transform_scale_x(icon, scale, LV_PART_MAIN);
-            lv_obj_set_style_transform_scale_y(icon, scale, LV_PART_MAIN);
-        }
+        // Keep the upstream animation owner alive, without a floating home overlay.
+        lv_obj_add_flag(emoji_box_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(emoji_box_, LV_OBJ_FLAG_CLICKABLE);
 
         ChatColor(bottom_bar_, 0xE4F4EB);
         lv_obj_set_size(bottom_bar_, 668, 140);
@@ -152,69 +238,25 @@ class Claw4Display final : public LcdDisplay {
             lv_obj_set_style_text_color(speaker_label_, lv_color_hex(0x32544B), LV_PART_MAIN);
         }
         if (!chat_button_) {
-            auto* home = lv_obj_get_parent(bottom_bar_);
-            auto* settings = lv_button_create(home);
-            lv_obj_set_size(settings, 324, 76);
-            lv_obj_align(settings, LV_ALIGN_BOTTOM_MID, 172, -182);
-            ChatColor(settings, 0x405B77);
-            lv_obj_set_style_radius(settings, 27, LV_PART_MAIN);
-            auto* caption = lv_label_create(settings);
-            lv_label_set_text(caption, "设置");
-            Claw4UiSetTextSize(caption, 282);
-            lv_obj_center(caption);
-
-            auto* panel = lv_obj_create(home);
-            lv_obj_set_size(panel, 596, 212);
-            lv_obj_align(panel, LV_ALIGN_TOP_MID, 0, 216);
-            lv_obj_remove_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
-            lv_obj_add_flag(panel, LV_OBJ_FLAG_HIDDEN);
-            ChatColor(panel, 0xFFFDF7);
-            auto* title = lv_label_create(panel);
-            Claw4UiSetTextSize(title);
-            lv_label_set_text(title, "屏幕亮度  ·  本次使用");
-            lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
-            for (int level : {30, 65, 95}) {
-                auto* choice = lv_button_create(panel);
-                lv_obj_set_size(choice, 158, 76);
-                lv_obj_align(choice, LV_ALIGN_BOTTOM_MID, level == 30 ? -182 : level == 65 ? 0 : 182, -10);
-                ChatColor(choice, 0x405B77);
-                auto* label = lv_label_create(choice);
-                Claw4UiSetTextSize(label);
-                lv_label_set_text_fmt(label, "%d%%", level);
-                lv_obj_center(label);
-                lv_obj_add_event_cb(choice, [](lv_event_t* e) {
-                    const auto value = reinterpret_cast<intptr_t>(lv_event_get_user_data(e));
-                    if (auto* light = Board::GetInstance().GetBacklight())
-                        light->SetBrightness(value, false);
-                    lv_obj_add_flag(lv_obj_get_parent(lv_event_get_target_obj(e)), LV_OBJ_FLAG_HIDDEN);
-                }, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(level)));
-            }
+            auto* home = lv_display_get_layer_top(display_);
+            auto* settings = Claw4UiShortcut(home, 370, "设置", MATERIAL_SYMBOLS_SETTINGS,
+                                             0xF0EAFB, 0xD9CCF5);
+            lv_obj_set_y(settings, 324);
             lv_obj_add_event_cb(settings, [](lv_event_t* e) {
-                auto* sheet = static_cast<lv_obj_t*>(lv_event_get_user_data(e));
-                if (lv_obj_has_flag(sheet, LV_OBJ_FLAG_HIDDEN)) {
-                    lv_obj_move_foreground(sheet);
-                    lv_obj_remove_flag(sheet, LV_OBJ_FLAG_HIDDEN);
-                } else lv_obj_add_flag(sheet, LV_OBJ_FLAG_HIDDEN);
-            }, LV_EVENT_CLICKED, panel);
-            chat_button_ = lv_button_create(home);
-            lv_obj_set_size(chat_button_, 324, 76);
-            lv_obj_align(chat_button_, LV_ALIGN_BOTTOM_MID, -172, -182);
-            lv_obj_set_style_pad_all(chat_button_, 0, LV_PART_MAIN);
-            chat_button_icon_ = Claw4UiAddIcon(chat_button_, MATERIAL_SYMBOLS_STOP, 0xFFFFFF);
-            lv_obj_align(chat_button_icon_, LV_ALIGN_LEFT_MID, 19, 0);
-            lv_obj_set_style_radius(chat_button_, 27, LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(chat_button_, LV_OPA_70, LV_STATE_PRESSED);
+                static_cast<Claw4Display*>(lv_event_get_user_data(e))->ShowControls();
+            }, LV_EVENT_CLICKED, this);
+            chat_button_ = Claw4UiShortcut(home, 26, "小智对话", MATERIAL_SYMBOLS_MIC,
+                                            0x2E6D5D, 0xC3F2DB, &chat_button_label_);
+            lv_obj_set_y(chat_button_, 324);
+            chat_button_icon_ = lv_obj_get_child(lv_obj_get_child(chat_button_, 0), 0);
+            lv_obj_set_style_text_color(chat_button_label_, lv_color_white(), LV_PART_MAIN);
             lv_obj_add_event_cb(chat_button_, [](lv_event_t* event) {
                 const auto* display = static_cast<Claw4Display*>(lv_event_get_user_data(event));
                 if (display->chat_button_mode_ != ChatButtonMode::Hidden)
                     Application::GetInstance().RequestChatButton(
                         display->chat_button_mode_ != ChatButtonMode::Interrupt);
             }, LV_EVENT_CLICKED, this);
-            chat_button_label_ = lv_label_create(chat_button_);
-            lv_obj_set_style_text_color(chat_button_label_, lv_color_white(), LV_PART_MAIN);
-            Claw4UiSetTextSize(chat_button_label_, 282);
-            lv_obj_align(chat_button_label_, LV_ALIGN_LEFT_MID, 66, 0);
-            lv_obj_add_flag(chat_button_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_state(chat_button_, LV_STATE_DISABLED);
         }
         lvgl_port_unlock();
     }
@@ -233,6 +275,10 @@ public:
 #ifdef CLAW4_LEARNING_PREVIEW
             Claw4LearningPreviewSetup(lv_display_get_layer_top(display_));
 #endif
+            if (lvgl_port_lock(1000)) {
+                BuildControls();
+                lvgl_port_unlock();
+            }
             preview_setup_ = true;
         }
 #endif
