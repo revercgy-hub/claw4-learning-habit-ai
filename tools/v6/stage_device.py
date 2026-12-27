@@ -833,6 +833,15 @@ def stage_learning_lan_ca(destination, ca, origin):
             'include_sha256': hashlib.sha256(include.read_bytes()).hexdigest()}
 
 
+def stage_existing_pairing(destination, digest):
+    """Validate previously provisioned records without compiling USB receive/save."""
+    if not re.fullmatch(r'[a-f0-9]{64}', digest):
+        raise ValueError("Invalid existing pairing digest")
+    include = destination / 'main/claw4_learning_core/learning_existing_pairing.inc'
+    include.write_bytes(f'constexpr char kLearningPairingSha256[] = "{digest}";\n'.encode('ascii'))
+    return {'include_sha256': hashlib.sha256(include.read_bytes()).hexdigest()}
+
+
 def stage_learning_usb_pairing(destination, digest):
     include = destination / 'main/claw4_learning_core/learning_usb_pairing.inc'
     include.write_bytes(f'constexpr char kLearningPairingSha256[] = "{digest}";\n'.encode('ascii'))
@@ -844,7 +853,11 @@ def stage_learning_usb_pairing(destination, digest):
 
 def stage(upstream, destination, variant='m0', m1_input_diagnostics=False, timer_preview=False,
           learning_preview=False, learning_lan_ca=None, learning_lan_origin=None,
-          learning_usb_pairing_sha256=None):
+          learning_usb_pairing_sha256=None, existing_pairing_sha256=None):
+    if existing_pairing_sha256 is not None and (
+            not learning_lan_ca or learning_usb_pairing_sha256 is not None or
+            not re.fullmatch(r'[a-f0-9]{64}', existing_pairing_sha256)):
+        raise ValueError("Existing pairing requires LAN TLS, a digest and no USB provisioning")
     if variant not in ('m0', 'm1'):
         raise ValueError(f'Unknown build variant: {variant}')
     if m1_input_diagnostics and variant != 'm1':
@@ -940,6 +953,8 @@ def stage(upstream, destination, variant='m0', m1_input_diagnostics=False, timer
         manifest['learning_core_sha256'] = learning_inputs
     if learning_lan_ca:
         manifest['learning_lan_tls'] = stage_learning_lan_ca(destination, learning_lan_ca, learning_lan_origin)
+    if existing_pairing_sha256:
+        manifest['existing_pairing'] = stage_existing_pairing(destination, existing_pairing_sha256)
     if learning_usb_pairing_sha256:
         manifest['learning_usb_pairing'] = stage_learning_usb_pairing(destination, learning_usb_pairing_sha256)
     (destination / 'v6-stage-manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
@@ -959,7 +974,8 @@ if __name__ == '__main__':
     parser.add_argument('--learning-lan-ca', type=Path)
     parser.add_argument('--learning-lan-origin')
     parser.add_argument('--learning-usb-pairing-sha256', help='Enable validation USB pairing for this frame digest')
+    parser.add_argument('--existing-pairing-sha256', help='Read-only validation of an existing paired device')
     args = parser.parse_args()
     stage(args.upstream.resolve(), args.destination.resolve(), args.variant,
           args.m1_input_diagnostics, args.timer_preview, args.learning_preview,
-          args.learning_lan_ca, args.learning_lan_origin, args.learning_usb_pairing_sha256)
+          args.learning_lan_ca, args.learning_lan_origin, args.learning_usb_pairing_sha256, args.existing_pairing_sha256)

@@ -38,11 +38,9 @@ const application::LearningVoiceBinding binding{{"v6-preview"}, {"demo"}, 1};
 
 sync::ProvisionedBackendConfig ReadPairing() {
   sync::ProvisionedBackendConfig config;
-#ifdef CLAW4_LEARNING_USB_PAIRING
   bool allow_legacy = false;
   config = Claw4LearningPairingRead(allow_legacy);
   if (!allow_legacy) return config;
-#endif
   metalio::NvsBackendProvisioning provisioning;
   if (provisioning.load(config) != sync::ProvisioningStatus::Ready ||
       config.device_secret.size() != 64 ||
@@ -115,6 +113,7 @@ struct Runtime {
          }));
     ready = presence != metalio::NvsOutboxStorage::StateReadStatus::Error && snapshot_owned &&
             coordinator.prepareAfterBoot(clock.monotonicMs());
+    ESP_LOGI(kTag, "LEARNING_BOUND=%d", paired ? 1 : 0);
     accel.setConfigured(paired);
     show_accelerator = paired;
     if (ready && !paired && presence == metalio::NvsOutboxStorage::StateReadStatus::Missing) {
@@ -309,7 +308,7 @@ void Refresh() {
   const bool showing_accel = r.show_accelerator && !force_focus_confirm;
   Show(accel_widgets.root, showing_accel);
   Show(panel, !showing_accel);
-  Show(accel_switch_btn, r.paired && !r.confirming);
+  Show(accel_switch_btn, !force_focus_confirm);
   if (showing_accel) {
     v6::RenderAcceleratorLvglView(accel_widgets, r.accel, true);
   }
@@ -596,6 +595,7 @@ void Claw4LearningPreviewSetup(lv_obj_t* parent) {
   if (host_panel || !lvgl_port_lock(1000)) return;
   auto* entry = Claw4UiShortcut(parent, 370, "学习", MATERIAL_SYMBOLS_EDIT_SQUARE, 0xE7F6EC, 0xBFE6D2);
   lv_obj_add_event_cb(entry, [](lv_event_t*) {
+    ESP_LOGI(kTag, "LEARNING_ENTRY");
     Claw4PreviewOpen(PreviewPage::Learning);
   }, LV_EVENT_CLICKED, nullptr);
 

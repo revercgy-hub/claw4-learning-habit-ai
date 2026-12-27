@@ -77,6 +77,13 @@ def verify(source, ca, origin, live_table):
     elf = digest(build / "xiaozhi.elf")
     require(data[:1] == b"\xe9" and data[176:208].hex() == elf, "App and ELF differ")
     require(public in data and origin.encode() in data and b"ACCEL_DONE" in data, "Missing worker/TLS")
+    if "existing_pairing" in stage:
+        include = core / "learning_existing_pairing.inc"
+        require(digest(include) == stage["existing_pairing"]["include_sha256"]
+                and include.read_bytes().split(b'"')[1] in data
+                and b"LEARNING_BOUND" in data and b"v6_pairing" in data
+                and b"LEARNING_PAIRING_READY" not in data and "CLAW4_LEARNING_USB_PAIRING" not in worker,
+                "Read-only pairing support missing or USB provisioning enabled")
     free = slots[0][4] - len(data)
     require(free >= 0, "App exceeds ota_0")
     return dict(target="esp32p4", app_bytes=len(data), app_sha256=digest(app), elf_sha256=elf,

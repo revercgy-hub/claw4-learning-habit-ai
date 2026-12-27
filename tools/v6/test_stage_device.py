@@ -82,6 +82,23 @@ class TimerPreviewStageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires the M1 variant"):
             stage(Path("unused"), Path("unused"), timer_preview=True)
 
+    def test_read_only_pairing_is_exclusive_and_requires_tls(self):
+        with self.assertRaises(ValueError):
+            stage(Path("unused"), Path("unused"), "m1", existing_pairing_sha256="a" * 64)
+        with self.assertRaises(ValueError):
+            stage(Path("unused"), Path("unused"), "m1", learning_lan_ca=Path("unused"),
+                  existing_pairing_sha256="a" * 64, learning_usb_pairing_sha256="b" * 64)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            core = root / "main/claw4_learning_core"
+            core.mkdir(parents=True)
+            with self.assertRaises(ValueError):
+                stage_device.stage_existing_pairing(root, "invalid")
+            result = stage_device.stage_existing_pairing(root, "a" * 64)
+            include = core / "learning_existing_pairing.inc"
+            self.assertEqual(result, {"include_sha256": hashlib.sha256(include.read_bytes()).hexdigest()})
+            self.assertFalse((core / "learning_usb_pairing.inc").exists())
+
     def test_learning_lan_ca_is_scoped_and_recorded(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

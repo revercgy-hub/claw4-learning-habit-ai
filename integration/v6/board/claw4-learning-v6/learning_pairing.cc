@@ -1,8 +1,12 @@
 #include "learning_pairing.h"
 
-#ifdef CLAW4_LEARNING_USB_PAIRING
+#if defined(CLAW4_LEARNING_USB_PAIRING) || __has_include("learning_existing_pairing.inc")
 #include "learning_lan_ca.inc"
+#ifdef CLAW4_LEARNING_USB_PAIRING
 #include "learning_usb_pairing.inc"
+#else
+#include "learning_existing_pairing.inc"
+#endif
 
 #include <atomic>
 #include <string>
@@ -22,8 +26,10 @@ constexpr char kNamespace[] = "learning_cfg";
 constexpr char kKey[] = "v6_pairing";
 constexpr char kHex[] = "0123456789abcdef";
 constexpr size_t kMaxFrame = 8 + 36 + 1 + 128 + 1 + 64 + 1;
+#ifdef CLAW4_LEARNING_USB_PAIRING
 std::atomic<bool> pending{false};
 std::atomic<bool> begun{false};
+#endif
 
 bool Hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
 bool Child(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
@@ -78,6 +84,7 @@ Read Load(claw4::sync::ProvisionedBackendConfig& out) {
   nvs_close(handle);
   return read == ESP_OK && Valid(frame, out) ? Read::Ready : Read::Error;
 }
+#ifdef CLAW4_LEARNING_USB_PAIRING
 bool Save(std::string_view frame) {
   nvs_handle_t handle;
   if (nvs_open(kNamespace, NVS_READWRITE, &handle) != ESP_OK) return false;
@@ -126,8 +133,10 @@ void Receive(void*) {
   pending.store(false);
   vTaskDelete(nullptr);
 }
+#endif
 }  // namespace
 
+#ifdef CLAW4_LEARNING_USB_PAIRING
 void Claw4LearningPairingBegin() {
   if (begun.exchange(true)) return;
   claw4::sync::ProvisionedBackendConfig config;
@@ -150,6 +159,10 @@ void Claw4LearningPairingBegin() {
   if (xTaskCreate(Receive, "learning_pair", 4096, nullptr, 3, nullptr) != pdPASS) pending.store(false);
 }
 bool Claw4LearningPairingPending() { return pending.load(); }
+#else
+void Claw4LearningPairingBegin() {}
+bool Claw4LearningPairingPending() { return false; }
+#endif
 claw4::sync::ProvisionedBackendConfig Claw4LearningPairingRead(bool& allow_legacy) {
   claw4::sync::ProvisionedBackendConfig config;
   const auto result = Load(config);
