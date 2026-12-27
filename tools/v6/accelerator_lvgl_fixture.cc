@@ -8,6 +8,8 @@
 // memory footprint and render latency, verifies 100% glyph availability in
 // `font_noto_sans_common_20_4.bin`, and dumps raw 720x720 RGB888 frames + JSON
 // metrics so Python converts them to PNG artifacts.
+#include "accelerator_loopback.h"
+#include <future>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -419,6 +421,99 @@ int main(int argc, char** argv) {
 
   AssertInside720(widgets.root);
 
+  // Optional real TCP path. Only the host worker is substituted. The UI,
+  // request specs, client, proxy and isolated Next.js transactions are real.
+  if (argc == 4) {
+    WinSockLoopbackTransport transport;
+    const auto prefix = AcceleratorClient::FamilyBackendRoutePrefix("child-1");
+    AcceleratorClient client(transport, argv[3], prefix, 5000);
+    const char* jwt = std::getenv("CLAW4_FIXTURE_JWT");
+    assert(jwt);
+    client.setBearerToken(jwt);
+    SummarySnapshot today;
+    const auto home = session.openToday();
+    assert(client.fetchToday(today).ok());
+    assert(session.completeToday(home->seq, {}, &today));
+    do_render();
+    ClickButton(widgets.questions_tile);
+    auto late = *pending_req;
+    LessonResponse lesson;
+    auto read = client.fetchQuestion(late.subject, lesson);
+    assert(read.ok());
+    // Deliver the original GET only after Back has superseded its sequence.
+    ClickButton(widgets.nav_btn);
+    assert(pending_req && !session.completeLesson(late.seq, read, &lesson));
+    assert(client.fetchToday(today).ok());
+    assert(session.completeToday(pending_req->seq, {}, &today));
+    do_render();
+    ClickButton(widgets.questions_tile);
+    assert(!session.selectSubject("english"));  // Fetch in flight.
+    auto receive = [&]() {
+      assert(pending_req && pending_req->kind == AsyncOpKind::FetchQuestion);
+      read = client.fetchQuestion(pending_req->subject, lesson);
+      assert(session.completeLesson(pending_req->seq, read, read.ok() ? &lesson : nullptr));
+      do_render();
+    };
+    receive();
+    assert(read.ok());
+    pending_req = session.selectSubject("english");
+    receive();
+    // Mirrors accelerator_fault_app.py. The last write has a normal receipt.
+    constexpr std::array<int, 6> statuses{502, 504, 200, 502, 0, 200};
+    for (std::size_t i = 0; i < statuses.size(); ++i) {
+      assert(read.ok() && session.currentQuestion() && !session.writeUncertain());
+      ClickButton(widgets.q_opt_btns[0]);
+      ClickButton(widgets.q_submit_btn);
+      assert(pending_req && pending_req->kind == AsyncOpKind::SubmitAnswer);
+      const auto req = *pending_req;
+      assert(lv_obj_has_state(widgets.nav_btn, LV_STATE_DISABLED));
+      assert(!session.submitOrNextQuestion() && !session.openToday());
+      WriteResponse receipt;
+      auto worker = std::async(std::launch::async, [&] {
+        AcceleratorClient post(transport, argv[3], prefix, i == 4 ? 1000 : 5000);
+        post.setBearerToken(jwt);
+        return post.submitAnswer(req.version, req.item_id, req.choice, receipt);
+      });
+      page_sel.SetRinging(true);
+      session.setAlarmActive(true);
+      assert(page_sel.Visible() == PreviewPage::Timer && !session.refreshCurrent());
+      while (worker.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready)
+        PumpLvgl(10);
+      const auto outcome = worker.get();
+      assert(outcome.http_status == statuses[i]);
+      std::optional<AsyncRequestSpec> follow;
+      assert(session.completeWrite(req.seq, outcome, outcome.ok() ? &receipt : nullptr, follow));
+      assert(!follow && !session.submitOrNextQuestion());
+      page_sel.SetRinging(false);
+      session.setAlarmActive(false);
+      assert(page_sel.Visible() == PreviewPage::Learning);
+      do_render();
+      PumpLvgl();
+      if (i == 5) {
+        assert(outcome.ok() && session.answerResult() && !session.writeUncertain());
+        assert(lv_obj_is_visible(widgets.questions_view));
+        break;
+      }
+      assert(session.writeUncertain() && !session.answerResult());
+      assert(lv_obj_is_visible(widgets.status_box));
+      assert(std::strcmp(lv_label_get_text(widgets.status_action_label), "刷新核对进度") == 0);
+      assert(!session.submitOrNextQuestion() && !session.pollBackgroundSummary());
+      ClickButton(widgets.status_action_btn);
+      assert(!session.completeWrite(req.seq, {}, &receipt, follow));
+      receive();
+      if (i == 0) {
+        assert(!read.ok() && session.writeUncertain() && !session.chooseOption(0));
+        ClickButton(widgets.status_action_btn);
+        receive();
+      }
+      assert(read.ok() && session.summary()->revision == req.version.revision + 1);
+      assert(!session.selectedChoice() && !session.submitOrNextQuestion());
+    }
+    assert(session.summary()->counts.questions == today.counts.questions + 6);
+    std::puts("PASS LVGL session: 5 uncertain, 1 accepted, alarm, back, late GET/POST, failed refresh");
+    return 0;
+  }
+
   // --- Flow 0: Initial Today screen ---
   pending_req = session.openToday();
   assert(pending_req && pending_req->kind == AsyncOpKind::FetchToday);
@@ -586,6 +681,55 @@ int main(int argc, char** argv) {
   assert(lv_obj_has_flag(widgets.chk_dialog, LV_OBJ_FLAG_HIDDEN));
   assert(lv_obj_has_state(widgets.chk_offline_rows[2], LV_STATE_DISABLED));
 
+  // Exercise real rendering and allocation churn, sampling identical home states.
+  constexpr int cycles = 10000;
+  const auto start = std::chrono::steady_clock::now();
+  std::size_t warm = 0, last = 0, peak = 0;
+  LessonResponse complex;
+  assert(DecodeQuestionsResponse(fixtures::kQuestion4OptionsComplexFormula, complex));
+  for (int i = 0; i <= cycles; ++i) {
+    ClickButton(widgets.nav_btn);
+    assert(session.completeToday(pending_req->seq, {}, &today_snap));
+    do_render();
+    PumpLvgl();
+    lv_mem_monitor_t sample{};
+    lv_mem_monitor(&sample);
+    last = sample.total_size - sample.free_size;
+    if (i == 10) warm = last;
+    if (i >= 10 && last > peak) peak = last;
+    if (i % 50 == 0) {
+      assert(CountObjTree(widgets.root, missing_glyphs) == widget_count);
+      assert(lv_mem_test() == LV_RESULT_OK);
+    }
+    if (i == cycles) break;
+    if (i % 2) {
+      ClickButton(widgets.cards_tile);
+      assert(session.completeLesson(pending_req->seq, {}, &card_lesson));
+      do_render();
+      ClickButton(widgets.flip_btn);
+      session.setAlarmActive(true);
+      assert(!session.rateCard(CardRating::Good));
+      session.setAlarmActive(false);
+      assert(session.cardFlipped());
+    } else {
+      ClickButton(widgets.questions_tile);
+      if (i % 10 == 0) {
+        assert(session.completeLesson(pending_req->seq, {ErrorKind::Network, 0, "断网"}, nullptr));
+        do_render();
+        ClickButton(widgets.status_action_btn);
+      }
+      const auto& data = i % 4 ? q_long : complex;
+      assert(session.completeLesson(pending_req->seq, {}, &data));
+      do_render();
+      AssertInside720(widgets.q_submit_btn);
+      if (data.question->formula_unsupported) assert(!session.chooseOption(0));
+    }
+    PumpLvgl();
+  }
+  const double elapsed = std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - start).count();
+  assert(peak <= warm + 1024 && missing_glyphs == 0);
+
   // Verify Close button closes PreviewPage::Learning immediately
   ClickButton(widgets.close_btn);
   assert(page_sel.Visible() == PreviewPage::Home);
@@ -607,6 +751,9 @@ int main(int argc, char** argv) {
   metrics << "{\n"
           << "  \"resolution\": \"720x720\",\n"
           << "  \"venue\": \"HOST_LVGL_9_5_SIMULATION_NOT_PHYSICAL_DEVICE\",\n"
+          << "  \"cycles\": " << cycles << ",\n"
+          << "  \"elapsed_s\": " << elapsed << ",\n"
+          << "  \"home_heap_warm_peak_end\": [" << warm << ", " << peak << ", " << last << "],\n"
           << "  \"widget_count\": " << widget_count << ",\n"
           << "  \"missing_glyphs\": " << missing_glyphs << ",\n"
           << "  \"session_sizeof_bytes\": " << sizeof(AcceleratorSession) << ",\n"

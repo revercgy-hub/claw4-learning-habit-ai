@@ -566,7 +566,8 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
   SetVisible(w.nav_btn, mode != ScreenMode::Today);
   SetVisible(w.title_label, mode == ScreenMode::Today);
   SetVisible(w.focus_mode_btn, show_focus_switch);
-  SetEnabled(w.nav_btn, !busy);
+  // Back may supersede a slow GET. A POST must resolve first.
+  SetEnabled(w.nav_btn, !session.alarmActive() && (!busy || session.activeRead()));
   SetEnabled(w.refresh_btn, !busy);
   SetEnabled(w.focus_mode_btn, !busy);
 

@@ -62,6 +62,11 @@ class AcceleratorSession {
 
   ScreenMode mode() const { return mode_; }
   bool busy() const { return busy_; }
+  bool activeRead() const {
+    return active_op_ == AsyncOpKind::FetchToday ||
+           active_op_ == AsyncOpKind::FetchCard ||
+           active_op_ == AsyncOpKind::FetchQuestion;
+  }
   bool alarmActive() const { return alarm_active_; }
   bool configured() const { return configured_; }
   bool writeUncertain() const { return write_uncertain_; }

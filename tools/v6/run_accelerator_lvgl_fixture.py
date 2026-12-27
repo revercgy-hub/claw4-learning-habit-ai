@@ -123,6 +123,7 @@ def main() -> None:
         )
 
     cxx_sources = [
+        ROOT / "firmware/main/accelerator/accelerator_client.cpp",
         ROOT / "firmware/main/accelerator/accelerator_text.cpp",
         ROOT / "firmware/main/accelerator/accelerator_codec.cpp",
         ROOT / "firmware/main/accelerator/accelerator_session.cpp",
@@ -144,6 +145,7 @@ def main() -> None:
             f"-I{ROOT / 'integration/v6/board/claw4-learning-v6'}",
             *[str(s) for s in cxx_sources],
             str(lv_lib),
+            "-lws2_32",
             "-o",
             str(exe),
         ],

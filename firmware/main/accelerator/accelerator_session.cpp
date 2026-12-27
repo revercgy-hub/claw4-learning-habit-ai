@@ -61,9 +61,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::openToday() {
   if (alarm_active_) return std::nullopt;
   // Explicit back/home navigation supersedes any late in-flight request, EXCEPT
   // we do not allow bypassing an in-flight POST write while it is on the wire.
-  if (busy_ && (active_op_ == AsyncOpKind::SubmitCardReview ||
-                active_op_ == AsyncOpKind::SubmitAnswer ||
-                active_op_ == AsyncOpKind::SubmitCheckin)) {
+  if (busy_ && !activeRead()) {
     return std::nullopt;
   }
   mode_ = ScreenMode::Today;

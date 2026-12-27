@@ -537,7 +537,7 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
   Refresh();
 }
 
-void HandleAcceleratorComplete(v6::AcceleratorAsyncResult res) {
+void HandleAcceleratorComplete(const v6::AcceleratorAsyncResult& res) {
   if (!runtime) return;
   auto& r = *runtime;
   std::optional<accelerator::AsyncRequestSpec> follow_up;
@@ -668,9 +668,7 @@ void Claw4LearningPreviewSetup(lv_obj_t* parent) {
             runtime->ApplyToday(std::move(update));
           }, [](application::SyncRequestEnvelope sent, sync::SyncClient::Response result) {
             runtime->UploadFinished(std::move(sent), std::move(result));
-          }, [](v6::AcceleratorAsyncResult accel_result) {
-            HandleAcceleratorComplete(std::move(accel_result));
-          });
+          }, HandleAcceleratorComplete);
           if (!r.worker_started) r.feedback = "任务同步暂不可用";
           v6::RegisterLearningVoiceTool(r.commands, v6::CreateLearningVoiceSigner(std::move(r.pairing.device_secret)),
               []() -> std::optional<v6::LearningVoiceCallContext> {

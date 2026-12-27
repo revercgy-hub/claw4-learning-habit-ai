@@ -14,6 +14,7 @@
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
 #include <esp_timer.h>
+#include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -179,12 +180,14 @@ void Worker::Run() {
         }, auth, error);
   };
   const auto execute_accel = [&](const accelerator::AsyncRequestSpec& req) {
-    AcceleratorAsyncResult res;
-    res.seq = req.seq;
-    res.kind = req.kind;
+    // Schedule stores a copyable callback. Keep the large response off both
+    // FreeRTOS stacks, including while the client decodes a nested lesson.
+    auto res = std::make_shared<AcceleratorAsyncResult>();
+    res->seq = req.seq;
+    res->kind = req.kind;
     sync::SyncErrorClass auth_err{};
     if (!authenticate(auth_err)) {
-      res.outcome = {auth_err == sync::SyncErrorClass::Auth
+      res->outcome = {auth_err == sync::SyncErrorClass::Auth
                          ? accelerator::ErrorKind::Unauthorized
                          : accelerator::ErrorKind::Network,
                      auth_err == sync::SyncErrorClass::Auth ? 401 : 0,
@@ -197,54 +200,36 @@ void Worker::Run() {
     const auto run_once = [&]() -> accelerator::ApiOutcome {
       switch (req.kind) {
         case accelerator::AsyncOpKind::FetchToday: {
-          accelerator::SummarySnapshot s;
-          auto out = accel_client.fetchToday(s);
-          if (out.ok()) res.summary = std::move(s);
-          return out;
+          return accel_client.fetchToday(res->summary.emplace());
         }
         case accelerator::AsyncOpKind::FetchCard: {
-          accelerator::LessonResponse l;
-          auto out = accel_client.fetchCard(req.subject, l);
-          if (out.ok()) res.lesson = std::move(l);
-          return out;
+          return accel_client.fetchCard(req.subject, res->lesson.emplace());
         }
         case accelerator::AsyncOpKind::FetchQuestion: {
-          accelerator::LessonResponse l;
-          auto out = accel_client.fetchQuestion(req.subject, l);
-          if (out.ok()) res.lesson = std::move(l);
-          return out;
+          return accel_client.fetchQuestion(req.subject, res->lesson.emplace());
         }
         case accelerator::AsyncOpKind::SubmitCardReview: {
-          accelerator::WriteResponse w;
-          auto out = accel_client.submitCardReview(req.version, req.item_id, req.rating, w);
-          if (out.ok()) res.write_res = std::move(w);
-          return out;
+          return accel_client.submitCardReview(req.version, req.item_id, req.rating, res->write_res.emplace());
         }
         case accelerator::AsyncOpKind::SubmitAnswer: {
-          accelerator::WriteResponse w;
-          auto out = accel_client.submitAnswer(req.version, req.item_id, req.choice, w);
-          if (out.ok()) res.write_res = std::move(w);
-          return out;
+          return accel_client.submitAnswer(req.version, req.item_id, req.choice, res->write_res.emplace());
         }
         case accelerator::AsyncOpKind::SubmitCheckin: {
-          accelerator::WriteResponse w;
-          auto out = accel_client.submitCheckin(req.version, req.item_id, req.math_mode, w);
-          if (out.ok()) res.write_res = std::move(w);
-          return out;
+          return accel_client.submitCheckin(req.version, req.item_id, req.math_mode, res->write_res.emplace());
         }
         case accelerator::AsyncOpKind::None:
           break;
       }
       return {accelerator::ErrorKind::Protocol, 0, "未知学习操作"};
     };
-    res.outcome = run_once();
+    res->outcome = run_once();
     // If the short-lived device token expired, clear and re-auth once (safe for
     // 401 since upstream never mutated state on an unauthorized call).
-    if (res.outcome.error == accelerator::ErrorKind::Unauthorized) {
+    if (res->outcome.error == accelerator::ErrorKind::Unauthorized) {
       client.clearAuth();
       if (authenticate(auth_err)) {
         accel_client.setBearerToken(client.accessToken());
-        res.outcome = run_once();
+        res->outcome = run_once();
       }
     }
     return res;
@@ -265,9 +250,12 @@ void Worker::Run() {
     }
     if (accel_req && accel_done) {
       auto accel_res = execute_accel(*accel_req);
+      ESP_LOGI("claw4_today", "ACCEL_DONE status=%d stack_free_min=%u",
+               accel_res->outcome.http_status,
+               static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
       Application::GetInstance().Schedule(
           [cb = accel_done, result = std::move(accel_res)]() mutable {
-            cb(std::move(result));
+            cb(*result);
           });
     }
     if (upload) {
