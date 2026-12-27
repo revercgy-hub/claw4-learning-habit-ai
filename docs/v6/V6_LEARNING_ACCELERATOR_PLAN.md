@@ -1,8 +1,12 @@
 # V6 学习终端接入学习加速器（v1 在线协议）——已有模块清单、差异表与适配方案
 
+## 当前入口
+
+两仓库从 `main` 拉取。参见 [接手指令](START_HERE.md) 和 [V6 看板](V6_TASK_BOARD.md)。以下设计正文保留开发时的分支与历史快照。
+
 关联需求：[Issue #1 `[V6 学习终端] 接入学习加速器：按教材章节同步闪卡、刷题与每日打卡（AI 开发交接）`](https://github.com/revercgy-hub/claw4-learning-habit-ai/issues/1)
-基线分支：`codex/v6-windows-local @ d6b7e92dbb8f419a79b54a2ea24228ed03d048a9`
-配套仓库：`learning-accelerator`（分支 `codex/claw4-learning-integration @ ba981479735f3f83d4c408078781c055d45f665a`）
+原始设计基线：`codex/v6-windows-local @ d6b7e92dbb8f419a79b54a2ea24228ed03d048a9`
+原始联调快照：`learning-accelerator`（分支 `codex/claw4-learning-integration @ ba981479735f3f83d4c408078781c055d45f665a`）
 当前阶段范围：**Host 协议适配、家庭后端代理适配、C++17 状态机与文本/公式格式化、合成 Fixture 与主机回归、720×720 LVGL 页面接入与渲染验证、测试档案隔离联调。**
 硬件门禁：**未经另行授权不刷机、不改分区或配对数据、不部署 NAS、不操作真实学生档案。**
 

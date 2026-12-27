@@ -1,5 +1,9 @@
 # WorkBuddy 当前执行入口
 
+## 学习加速器专项接手入口
+
+获分派后先读 [启动指令](../docs/v6/START_HERE.md)、[V6 看板](../docs/v6/V6_TASK_BOARD.md) 和 [Issue #1](https://github.com/revercgy-hub/claw4-learning-habit-ai/issues/1)。两仓库以 `main` 为基线，续接 M2-LA-08。遵守项目协作规则和已授权范围。以下 A05 及更早任务仅为历史记录，不自动领取。
+
 ## A05方案审查后的当前指令（覆盖下方旧入口）
 
 只领取 `docs/project_management/tasks/WB-A05-BUILD-001.md` 的CP0；先读 `docs/project_management/reports/CODEX_A05_PLAN_REVIEW_2026-09-14.md`、当前看板和根AGENTS。源代码基线19fd979，使用包含本任务书的交接分支建立独立workbuddy/a05-build-m0。

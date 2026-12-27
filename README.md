@@ -1,5 +1,13 @@
 # Claw4 学习习惯培育 AI
 
+## 当前开发入口 · Claw4 学习终端
+
+[AI 启动指令与拉取步骤](docs/v6/START_HERE.md) · [V6 阶段看板](docs/v6/V6_TASK_BOARD.md) · [完整需求与验收](https://github.com/revercgy-hub/claw4-learning-habit-ai/issues/1)
+
+Claw4 和 [学习加速器](https://github.com/revercgy-hub/learning-accelerator) 均从 `main` 拉取。Claw4 已整合在线联调提交 `9b8b73b5` 和 `60627c28`。当前续接 M2-LA-08，随后按授权准备 M2-LA-09。整包构建与真机验证尚无通过结论。
+
+## 历史记录（以下旧调度与分支说明仅供追溯）
+
 2026-09-14最新调度：[A05修订任务书](docs/project_management/tasks/WB-A05-BUILD-001.md) CP0可领取，完整构建等待前序验收与C5输入清单审定。[本轮审查](docs/project_management/reports/CODEX_A05_PLAN_REVIEW_2026-09-14.md)记录19fd979、24/29复跑及5项系统应用控制阻断。WorkBuddy实施；Codex编排、审查和疑难定位，不代替实施。下方首批收口信息保留为历史。
 
 本仓库是 Claw4 学习习惯养成终端的项目总控仓库。Metalio 官方源码和 ESP-IDF 工具链保留在本地独立目录中，不作为本仓库源码提交。

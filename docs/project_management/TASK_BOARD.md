@@ -1,5 +1,9 @@
 # Claw4 当前任务看板
 
+## 当前学习终端任务
+
+从两个仓库的 `main` 接手，按 [V6 阶段看板](../v6/V6_TASK_BOARD.md) 续接 M2-LA-08，随后准备 M2-LA-09。见 [AI 启动指令](../v6/START_HERE.md) 和 [Issue #1](https://github.com/revercgy-hub/claw4-learning-habit-ai/issues/1)。下方为历史进度。
+
 ### 2026-12-01 一分钟口语闹钟
 
 “设置一个一分钟的的闹钟”修复已上线。普通话音频经正式服务识别后触发一次设闹钟指令，实体设备响铃待确认。[验证记录](../v6/V6_TASK_BOARD.md#2026-12-01-一分钟口语闹钟)
