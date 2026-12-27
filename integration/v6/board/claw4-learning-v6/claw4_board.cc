@@ -220,6 +220,10 @@ public:
         : LcdDisplay(io, panel, 720, 720) {
         lv_init();
         lvgl_port_cfg_t port = ESP_LVGL_PORT_INIT_CONFIG();
+#ifdef CLAW4_LEARNING_PREVIEW
+        // The default 7168 B overflowed inside lv_draw_sw_transform on P4.
+        port.task_stack = 16 * 1024;
+#endif
         ESP_ERROR_CHECK(lvgl_port_init(&port));
         lvgl_port_display_cfg_t config{};
         config.io_handle = io;

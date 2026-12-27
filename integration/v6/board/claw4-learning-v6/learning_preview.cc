@@ -1,4 +1,6 @@
 #include "learning_preview.h"
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #ifdef CLAW4_LEARNING_PREVIEW
 #include "application.h"
@@ -657,6 +659,14 @@ void Claw4LearningPreviewSetup(lv_obj_t* parent) {
   confirm = Button(panel, "确认完成", Tap::Confirm, 28, 483, 288, 62, kMint, true);
   cancel = Button(panel, "继续学习", Tap::Cancel, 332, 483, 288, 62, kWhite, true);
   Claw4PreviewRegister(PreviewPage::Learning, host_panel);
+  lv_timer_create([](lv_timer_t*) {
+    static unsigned previous = 0;
+    const auto remaining = static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr));
+    if (!previous || remaining < previous) {
+      ESP_LOGI(kTag, "LVGL_STACK_MIN=%u", remaining);
+      previous = remaining;
+    }
+  }, 5000, nullptr);
   lv_timer_create([](lv_timer_t*) {
     if (refresh_pending.exchange(true)) return;
     Application::GetInstance().Schedule([] {

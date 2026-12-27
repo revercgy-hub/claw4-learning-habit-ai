@@ -84,6 +84,7 @@ def verify(source, ca, origin, live_table):
                 and b"LEARNING_BOUND" in data and b"v6_pairing" in data
                 and b"LEARNING_PAIRING_READY" not in data and "CLAW4_LEARNING_USB_PAIRING" not in worker,
                 "Read-only pairing support missing or USB provisioning enabled")
+    require(b"LVGL_STACK_MIN=" in data, "Missing LVGL stack diagnostics")
     free = slots[0][4] - len(data)
     require(free >= 0, "App exceeds ota_0")
     return dict(target="esp32p4", app_bytes=len(data), app_sha256=digest(app), elf_sha256=elf,
