@@ -25,7 +25,7 @@ struct AcceleratorAsyncResult {
 };
 
 using LearningUploadResult = std::function<void(application::SyncRequestEnvelope, sync::SyncClient::Response)>;
-using AcceleratorResultCallback = std::function<void(AcceleratorAsyncResult)>;
+using AcceleratorResultCallback = std::function<void(const AcceleratorAsyncResult&)>;
 
 bool LearningTodayMatches(const sync::wire::TodayResponse& today, const domain::ChildId& child,
                           int64_t trusted_epoch_ms);

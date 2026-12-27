@@ -1,4 +1,6 @@
 #include "learning_preview.h"
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #ifdef CLAW4_LEARNING_PREVIEW
 #include "application.h"
@@ -38,11 +40,9 @@ const application::LearningVoiceBinding binding{{"v6-preview"}, {"demo"}, 1};
 
 sync::ProvisionedBackendConfig ReadPairing() {
   sync::ProvisionedBackendConfig config;
-#ifdef CLAW4_LEARNING_USB_PAIRING
   bool allow_legacy = false;
   config = Claw4LearningPairingRead(allow_legacy);
   if (!allow_legacy) return config;
-#endif
   metalio::NvsBackendProvisioning provisioning;
   if (provisioning.load(config) != sync::ProvisioningStatus::Ready ||
       config.device_secret.size() != 64 ||
@@ -115,6 +115,7 @@ struct Runtime {
          }));
     ready = presence != metalio::NvsOutboxStorage::StateReadStatus::Error && snapshot_owned &&
             coordinator.prepareAfterBoot(clock.monotonicMs());
+    ESP_LOGI(kTag, "LEARNING_BOUND=%d", paired ? 1 : 0);
     accel.setConfigured(paired);
     show_accelerator = paired;
     if (ready && !paired && presence == metalio::NvsOutboxStorage::StateReadStatus::Missing) {
@@ -309,7 +310,7 @@ void Refresh() {
   const bool showing_accel = r.show_accelerator && !force_focus_confirm;
   Show(accel_widgets.root, showing_accel);
   Show(panel, !showing_accel);
-  Show(accel_switch_btn, r.paired && !r.confirming);
+  Show(accel_switch_btn, !force_focus_confirm);
   if (showing_accel) {
     v6::RenderAcceleratorLvglView(accel_widgets, r.accel, true);
   }
@@ -370,8 +371,8 @@ void Handle(Tap tap) {
       lvgl_port_unlock();
     }
   } else if (tap == Tap::ShowAccelerator) {
-    r.show_accelerator = true;
-    if (r.paired && !r.accel.summary().has_value() && !r.accel.busy()) {
+    r.show_accelerator = r.paired;
+    if (r.paired && !r.accel.busy()) {
       DispatchAcceleratorSpec(r, r.accel.openToday());
     }
   } else if (r.ready) {
@@ -443,8 +444,11 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
   std::optional<accelerator::AsyncRequestSpec> spec;
   using Act = v6::AcceleratorUiAction;
   switch (act) {
+    case Act::DemoSeven: spec = r.accel.selectDemo(7); break;
+    case Act::DemoEight: spec = r.accel.selectDemo(8); break;
+    case Act::DemoNine: spec = r.accel.selectDemo(9); break;
     case Act::BackToHome:
-      spec = r.accel.openToday();
+      spec = r.accel.goBack();
       break;
     case Act::Refresh:
       if ((r.accel.mode() == accelerator::ScreenMode::Cards &&
@@ -458,6 +462,8 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
         spec = r.accel.refreshCurrent();
       }
       break;
+    case Act::OpenReview: spec = r.accel.openReview(false); break;
+    case Act::NextReview: spec = r.accel.openReview(true); break;
     case Act::OpenCards:
       spec = r.accel.openCards(r.accel.subjectFilter());
       break;
@@ -508,7 +514,7 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
       break;
     case Act::PromptOffline0:
     case Act::PromptOffline1:
-    case Act::PromptOffline2: {
+    case Act::PromptOffline2: case Act::PromptOffline3: {
       const std::size_t idx = static_cast<std::size_t>(act) -
                               static_cast<std::size_t>(Act::PromptOffline0);
       if (r.accel.summary().has_value() &&
@@ -537,7 +543,7 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
   Refresh();
 }
 
-void HandleAcceleratorComplete(v6::AcceleratorAsyncResult res) {
+void HandleAcceleratorComplete(const v6::AcceleratorAsyncResult& res) {
   if (!runtime) return;
   auto& r = *runtime;
   std::optional<accelerator::AsyncRequestSpec> follow_up;
@@ -594,8 +600,10 @@ lv_obj_t* Button(lv_obj_t* parent, const char* title, Tap tap,
 void Claw4LearningPreviewSetup(lv_obj_t* parent) {
   Claw4LearningPairingBegin();
   if (host_panel || !lvgl_port_lock(1000)) return;
-  auto* entry = Claw4UiShortcut(parent, 370, "学习", MATERIAL_SYMBOLS_EDIT_SQUARE, 0xE7F6EC, 0xBFE6D2);
+  auto* entry = Claw4UiShortcut(parent, 370, "学习打卡", MATERIAL_SYMBOLS_EDIT_SQUARE, 0xE7F6EC, 0xBFE6D2);
   lv_obj_add_event_cb(entry, [](lv_event_t*) {
+    ESP_LOGI(kTag, "LEARNING_ENTRY");
+    Application::GetInstance().Schedule([] { Handle(Tap::ShowAccelerator); });
     Claw4PreviewOpen(PreviewPage::Learning);
   }, LV_EVENT_CLICKED, nullptr);
 
@@ -658,6 +666,14 @@ void Claw4LearningPreviewSetup(lv_obj_t* parent) {
   cancel = Button(panel, "继续学习", Tap::Cancel, 332, 483, 288, 62, kWhite, true);
   Claw4PreviewRegister(PreviewPage::Learning, host_panel);
   lv_timer_create([](lv_timer_t*) {
+    static unsigned previous = 0;
+    const auto remaining = static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr));
+    if (!previous || remaining < previous) {
+      ESP_LOGI(kTag, "LVGL_STACK_MIN=%u", remaining);
+      previous = remaining;
+    }
+  }, 5000, nullptr);
+  lv_timer_create([](lv_timer_t*) {
     if (refresh_pending.exchange(true)) return;
     Application::GetInstance().Schedule([] {
       if (!runtime && !Claw4LearningPairingPending()) {
@@ -668,9 +684,7 @@ void Claw4LearningPreviewSetup(lv_obj_t* parent) {
             runtime->ApplyToday(std::move(update));
           }, [](application::SyncRequestEnvelope sent, sync::SyncClient::Response result) {
             runtime->UploadFinished(std::move(sent), std::move(result));
-          }, [](v6::AcceleratorAsyncResult accel_result) {
-            HandleAcceleratorComplete(std::move(accel_result));
-          });
+          }, HandleAcceleratorComplete);
           if (!r.worker_started) r.feedback = "任务同步暂不可用";
           v6::RegisterLearningVoiceTool(r.commands, v6::CreateLearningVoiceSigner(std::move(r.pairing.device_secret)),
               []() -> std::optional<v6::LearningVoiceCallContext> {

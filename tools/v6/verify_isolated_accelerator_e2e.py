@@ -45,6 +45,8 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
+# Do not route synthetic device credentials through the Windows system proxy.
+LOCAL_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def free_port() -> int:
@@ -63,7 +65,7 @@ def http_json(url: str, body: dict | None = None, headers: dict | None = None, e
         data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with LOCAL_HTTP.open(req, timeout=10) as resp:
             assert resp.status == expected_status, f"{url}: expected {expected_status}, got {resp.status}"
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
@@ -77,7 +79,7 @@ def wait_ready(url: str, proc: subprocess.Popen, timeout_s: float = 25.0) -> Non
         if proc.poll() is not None:
             raise RuntimeError(f"Server exited early with code {proc.returncode}: {url}")
         try:
-            with urllib.request.urlopen(url, timeout=1.5) as resp:
+            with LOCAL_HTTP.open(url, timeout=1.5) as resp:
                 if 200 <= resp.status < 400:
                     return
         except Exception:
@@ -92,6 +94,8 @@ def main() -> None:
     parser.add_argument("--cxx", type=Path, required=True)
     parser.add_argument("--backend-python", type=Path, default=ROOT / "backend/.venv/Scripts/python.exe")
     parser.add_argument("--node", type=Path, default=Path(shutil.which("node") or "node"))
+    parser.add_argument("--recovery-font", type=Path,
+                        help="Run the LVGL recovery suite instead, using the built fixture and this cbin")
     args = parser.parse_args()
 
     accel_repo = args.accelerator_repo.resolve()
@@ -164,6 +168,13 @@ def main() -> None:
             "CLAW4_ACCELERATOR_CHILD_ID": "child-1",
         }
         backend_env.pop("CLAW4_BACKEND_CREDENTIAL_FILE", None)
+        backend_env.pop("CLAW4_ACCELERATOR_CA_FILE", None)
+        backend_env["NO_PROXY"] = "127.0.0.1,localhost"
+        if args.recovery_font:
+            audit = tmp_root / "post-status.txt"
+            backend_env["CLAW4_VALIDATION_ACCELERATOR"] = "1"
+            backend_env["CLAW4_TEST_AUDIT"] = str(audit)
+            backend_env["PYTHONPATH"] = str(ROOT / "tools/v6")
         backend_proc = subprocess.Popen(
             [
                 str(args.backend_python),
@@ -172,7 +183,7 @@ def main() -> None:
                 "utf8",
                 "-m",
                 "uvicorn",
-                "app.main:app",
+                "accelerator_fault_app:app" if args.recovery_font else "app.main:app",
                 "--host",
                 "127.0.0.1",
                 "--port",
@@ -236,6 +247,27 @@ def main() -> None:
                 encoding="utf-8",
             )
             return json.loads(out.strip())
+
+        if args.recovery_font:
+            fixture = ROOT / "out/accelerator-lvgl/accelerator_lvgl_fixture.exe"
+            # English content is mapped for grade 7. Avoid the default profile
+            # and automatic term changing the test on a semester boundary.
+            seed = store_api()["workspaces"][first_id]
+            seed["profile"].update(grade="grade7", clawTerm="1")
+            seed["profile"]["selectedEditions"]["english"] = "人教版"
+            store_api({"action": "save", "childId": first_id, "workspace": seed})
+            before = store_api()["workspaces"][first_id]["revision"]
+            subprocess.run([str(fixture), str(args.recovery_font.resolve()), str(tmp_root), backend_url],
+                           env={**env_build, "CLAW4_FIXTURE_JWT": device_jwt}, check=True, timeout=60)
+            workspaces = store_api()["workspaces"]
+            workspace = workspaces[first_id]
+            assert audit.read_text().splitlines() == ["200"] * 6
+            assert workspace["revision"] == before + 6 and len(workspace["attempts"]) == 6
+            assert workspaces[second_id]["revision"] == 0
+            today = cpp_device("today")
+            assert today["questions"] == today["earned"] == today["availableCoins"] == 6
+            print("PASS 6 POSTs, 6 attempts, revision +6, 6 coins, sibling revision=0")
+            return
 
         # --- Verification A: Auth & Cross-Child Isolation ---
         assert cpp_device("today", token="NONE")["status"] == 401

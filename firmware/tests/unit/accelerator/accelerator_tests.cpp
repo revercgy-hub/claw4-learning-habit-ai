@@ -239,6 +239,20 @@ void TestClientSecurityAndErrorClassification() {
   const auto r_drop = client.submitAnswer(
       {"demo_7", 12, "2026-12-26"}, "题_有理数_01", 1, wr);
   CHECK(r_drop.error == ErrorKind::NetworkUncertain);
+  const ItemVersion v{"demo_7", 12, "2026-12-26"};
+  for (int status : {408, 500, 502, 503, 504, 200, 204}) {
+    for (int i = 0; i < 4; ++i) transport.queue.push_back({true, status, "{}"});
+    CHECK(client.submitAnswer(v, "q", 0, wr).error == ErrorKind::NetworkUncertain);
+    CHECK(client.submitCardReview(v, "c", CardRating::Good, wr).error ==
+          ErrorKind::NetworkUncertain);
+    CHECK(client.submitCheckin(v, "english", MathCheckinMode::None, wr).error ==
+          ErrorKind::NetworkUncertain);
+    CHECK(client.fetchToday(snap).error != ErrorKind::NetworkUncertain);
+  }
+  // Syntactically valid stale summary, even on a 200, is not a receipt.
+  transport.queue.push_back({true, 200, fixtures::kTodaySummaryV1});
+  CHECK(client.submitCardReview(snap.version(), "c", CardRating::Good, wr).error ==
+        ErrorKind::NetworkUncertain);
 }
 
 void TestSessionConcurrencyLatePacketsCrossDayAndDroppedWrites() {
@@ -335,7 +349,14 @@ void TestSessionConcurrencyLatePacketsCrossDayAndDroppedWrites() {
   CHECK(!session.submitOrNextQuestion().has_value());
   CHECK(!session.chooseOption(0));
 
-  // Explicit refresh clears uncertainty and fetches fresh server truth.
+  // A failed refresh or an out-of-order response cannot unlock submission.
+  auto failed = session.refreshCurrent();
+  CHECK(failed && session.writeUncertain());
+  CHECK(!session.completeLesson(req_ans->seq, {}, &q_lesson));
+  CHECK(session.completeLesson(failed->seq, {ErrorKind::Network, 0, ""}, nullptr));
+  CHECK(session.writeUncertain() && !session.pollBackgroundSummary());
+  CHECK(!session.submitOrNextQuestion());
+  // Only successful refresh clears uncertainty.
   auto req_refresh_q = session.refreshCurrent();
   CHECK(req_refresh_q.has_value() &&
         req_refresh_q->kind == AsyncOpKind::FetchQuestion);
@@ -414,9 +435,56 @@ void TestSessionConcurrencyLatePacketsCrossDayAndDroppedWrites() {
   CHECK(!session.promptCheckin("math"));  // Now pending -> locked!
 }
 
+void TestBundledNextItem() {
+  for (bool quiz : {false, true}) {
+    for (bool match : {true, false}) {
+      AcceleratorSession session;
+      auto request = quiz ? session.openQuestions() : session.openCards();
+      std::string raw = quiz ? fixtures::kQuestion3Options : fixtures::kCardMathBeishida;
+      LessonResponse page;
+      CHECK(quiz ? DecodeQuestionsResponse(raw, page) : DecodeCardsResponse(raw, page));
+      CHECK(session.completeLesson(request->seq, {}, &page));
+      if (quiz) CHECK(session.chooseOption(0));
+      else CHECK(session.flipCard());
+      auto post = quiz ? session.submitOrNextQuestion() : session.rateCard(CardRating::Good);
+      CHECK(post.has_value());
+      if (!post) continue;
+      const std::string filter;
+      const auto encoded = quiz ? EncodeAnswerRequest(post->version, post->item_id, 0, &filter)
+                                : EncodeCardReviewRequest(post->version, post->item_id, CardRating::Good, &filter);
+      CHECK(encoded.find("nextSubject") != std::string::npos);
+      raw.insert(raw.find('{') + 1, R"("nextSubject":"","result":{"correct":true,"answer":0,"explanation":"ok"},)");
+      WriteResponse receipt;
+      CHECK(DecodeWriteResponse(raw, quiz, receipt));
+      CHECK(receipt.next);
+      if (!receipt.next) continue;
+      ++receipt.summary.revision;
+      receipt.next->summary = receipt.summary;
+      if (quiz) receipt.next->question->id = "next-question";
+      else receipt.next->card->id = "next-card";
+      if (!match) receipt.next_subject = "other";
+      std::optional<AsyncRequestSpec> follow;
+      CHECK(session.completeWrite(post->seq, {}, &receipt, follow));
+      if (quiz) {
+        CHECK(session.answerResult().has_value());
+        follow = session.submitOrNextQuestion();
+      }
+      CHECK(follow.has_value() == !match);
+      if (!match) continue;
+      CHECK(!session.busy());
+      if (quiz) CHECK(session.chooseOption(0));
+      else CHECK(session.flipCard());
+      auto second = quiz ? session.submitOrNextQuestion() : session.rateCard(CardRating::Good);
+      CHECK(second && second->version.revision == receipt.summary.revision);
+      CHECK(second && second->item_id == (quiz ? "next-question" : "next-card"));
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
+  TestBundledNextItem();
   TestTextAndFormulaFormatting();
   TestCodecBoundariesAndOptions();
   TestClientSecurityAndErrorClassification();

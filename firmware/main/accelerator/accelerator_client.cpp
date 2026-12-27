@@ -8,6 +8,21 @@
 
 namespace claw4::accelerator {
 
+namespace {
+ApiOutcome UncertainWrite(int status) {
+  return {ErrorKind::NetworkUncertain, status, "提交结果待核对，请刷新确认进度"};
+}
+
+// A v1 write commits exactly one revision on the same learner and study day.
+bool ValidReceipt(const sync::HttpResponse& resp, const ItemVersion& v,
+                  bool answer, WriteResponse& out) {
+  if (resp.status != 200 || !DecodeWriteResponse(resp.body, answer, out)) return false;
+  const auto& s = out.summary;
+  return s.student == v.student && s.today == v.today &&
+         s.revision > v.revision && s.revision - v.revision == 1;
+}
+}  // namespace
+
 AcceleratorClient::AcceleratorClient(sync::HttpTransport& transport,
                                      std::string base_url,
                                      std::string route_prefix,
@@ -74,8 +89,11 @@ sync::HttpResponse AcceleratorClient::Perform(
     const std::string& method, const std::string& action_and_query,
     const std::string& body, bool& url_rejected) {
   url_rejected = false;
-  const std::string full_url =
-      JoinUrl(base_url_, route_prefix_, action_and_query);
+  std::string full_url = JoinUrl(base_url_, route_prefix_, action_and_query);
+  if (demo_grade_) {
+    full_url += (action_and_query.find('?') == std::string::npos ? "?demo=" : "&demo=");
+    full_url += std::to_string(demo_grade_);
+  }
   if (!IsSafeEndpointUrl(full_url)) {
     url_rejected = true;
     return {};
@@ -92,11 +110,14 @@ sync::HttpResponse AcceleratorClient::Perform(
 
 ApiOutcome AcceleratorClient::ClassifyFailure(const sync::HttpResponse& resp,
                                               bool is_write) {
+  // A gateway may fail after the upstream transaction has committed.
+  if (is_write && (!resp.transport_ok || resp.status == 408 || resp.status >= 500)) {
+    return UncertainWrite(resp.transport_ok ? resp.status : 0);
+  }
   ApiOutcome out;
   if (!resp.transport_ok) {
-    out.error = is_write ? ErrorKind::NetworkUncertain : ErrorKind::Network;
-    out.message = is_write ? "连接中断，请刷新确认保存结果"
-                           : "网络连接失败，请检查网络后刷新";
+    out.error = ErrorKind::Network;
+    out.message = "网络连接失败，请检查网络后刷新";
     return out;
   }
   out.http_status = resp.status;
@@ -192,7 +213,7 @@ ApiOutcome AcceleratorClient::submitCardReview(const ItemVersion& version,
   if (bearer_token_.empty()) {
     return {ErrorKind::Unauthorized, 401, "设备未绑定"};
   }
-  const std::string body = EncodeCardReviewRequest(version, card_id, rating);
+  const std::string body = EncodeCardReviewRequest(version, card_id, rating, next_subject_ ? &*next_subject_ : nullptr);
   if (body.empty()) {
     return {ErrorKind::Rejected, 400, "提交参数无效"};
   }
@@ -202,9 +223,7 @@ ApiOutcome AcceleratorClient::submitCardReview(const ItemVersion& version,
   if (!resp.transport_ok || resp.status < 200 || resp.status >= 300) {
     return ClassifyFailure(resp, true);
   }
-  if (!DecodeWriteResponse(resp.body, false, out)) {
-    return {ErrorKind::Protocol, resp.status, "复习提交回执格式异常"};
-  }
+  if (!ValidReceipt(resp, version, false, out)) return UncertainWrite(resp.status);
   return {ErrorKind::None, resp.status, {}};
 }
 
@@ -214,7 +233,7 @@ ApiOutcome AcceleratorClient::submitAnswer(const ItemVersion& version,
   if (bearer_token_.empty()) {
     return {ErrorKind::Unauthorized, 401, "设备未绑定"};
   }
-  const std::string body = EncodeAnswerRequest(version, question_id, choice);
+  const std::string body = EncodeAnswerRequest(version, question_id, choice, next_subject_ ? &*next_subject_ : nullptr);
   if (body.empty()) {
     return {ErrorKind::Rejected, 400, "提交选项无效"};
   }
@@ -224,9 +243,8 @@ ApiOutcome AcceleratorClient::submitAnswer(const ItemVersion& version,
   if (!resp.transport_ok || resp.status < 200 || resp.status >= 300) {
     return ClassifyFailure(resp, true);
   }
-  if (!DecodeWriteResponse(resp.body, true, out)) {
-    return {ErrorKind::Protocol, resp.status, "答题回执格式异常"};
-  }
+  if (!ValidReceipt(resp, version, true, out)) return UncertainWrite(resp.status);
+  if (out.result->correct != (out.result->answer == choice)) return UncertainWrite(resp.status);
   return {ErrorKind::None, resp.status, {}};
 }
 
@@ -247,8 +265,11 @@ ApiOutcome AcceleratorClient::submitCheckin(const ItemVersion& version,
   if (!resp.transport_ok || resp.status < 200 || resp.status >= 300) {
     return ClassifyFailure(resp, true);
   }
-  if (!DecodeWriteResponse(resp.body, false, out)) {
-    return {ErrorKind::Protocol, resp.status, "打卡回执格式异常"};
+  if (!ValidReceipt(resp, version, false, out)) return UncertainWrite(resp.status);
+  const auto task = out.summary.counts.offline.find(task_id);
+  if (task == out.summary.counts.offline.end() ||
+      task->second.status != OfflineStatus::Pending || task->second.mode != mode) {
+    return UncertainWrite(resp.status);
   }
   return {ErrorKind::None, resp.status, {}};
 }

@@ -7,6 +7,7 @@ namespace claw4::accelerator {
 void AcceleratorSession::setConfigured(bool configured) {
   configured_ = configured;
   if (!configured_) {
+    next_question_.reset();
     busy_ = false;
     active_seq_ = 0;
     background_seq_ = 0;
@@ -25,11 +26,13 @@ void AcceleratorSession::setAlarmActive(bool ringing) {
 
 AsyncRequestSpec AcceleratorSession::IssueRequest(AsyncOpKind kind,
                                                   bool background) {
+  if (!background) next_question_.reset();
   AsyncRequestSpec spec;
   spec.seq = next_seq_++;
   spec.kind = kind;
   spec.background = background;
   spec.subject = subject_filter_;
+  spec.demo_grade = demo_grade_;
   if (background) {
     background_seq_ = spec.seq;
   } else {
@@ -38,7 +41,8 @@ AsyncRequestSpec AcceleratorSession::IssueRequest(AsyncOpKind kind,
     active_op_ = kind;
     // Invalidate any in-flight background poll so it cannot race foreground work.
     background_seq_ = 0;
-    ClearError();
+    // Refresh in flight is not evidence of a successful read.
+    if (!write_uncertain_) ClearError();
   }
   return spec;
 }
@@ -50,20 +54,38 @@ void AcceleratorSession::ClearError() {
 }
 
 void AcceleratorSession::ApplyFailure(const ApiOutcome& outcome) {
+  if (write_uncertain_) return;  // Failed refresh: retain the verification prompt.
   error_kind_ = outcome.error;
   error_message_ = outcome.message;
   write_uncertain_ = (outcome.error == ErrorKind::NetworkUncertain);
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::selectDemo(int grade) {
+  if (!configured_ || alarm_active_ || busy_ || write_uncertain_ ||
+      mode_ != ScreenMode::Today || !summary_ || !summary_->demo_grade ||
+      grade < 7 || grade > 9 || grade == summary_->demo_grade) return std::nullopt;
+  demo_grade_ = grade;
+  summary_.reset();
+  subject_filter_.clear();
+  subjects_.clear();
+  return openToday();
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::goBack() {
+  const bool tasks = from_checkin_ && (mode_ == ScreenMode::Questions || mode_ == ScreenMode::Cards);
+  auto request = openToday();
+  if (tasks && request) mode_ = ScreenMode::Checkin;
+  return request;
 }
 
 std::optional<AsyncRequestSpec> AcceleratorSession::openToday() {
   if (alarm_active_) return std::nullopt;
   // Explicit back/home navigation supersedes any late in-flight request, EXCEPT
   // we do not allow bypassing an in-flight POST write while it is on the wire.
-  if (busy_ && (active_op_ == AsyncOpKind::SubmitCardReview ||
-                active_op_ == AsyncOpKind::SubmitAnswer ||
-                active_op_ == AsyncOpKind::SubmitCheckin)) {
+  if (busy_ && !activeRead()) {
     return std::nullopt;
   }
+  if (reviewingMistakes()) subject_filter_.clear();
   mode_ = ScreenMode::Today;
   checkin_dialog_task_.clear();
   card_.reset();
@@ -88,6 +110,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::openCards(
     error_message_ = "设备未绑定学习档案";
     return std::nullopt;
   }
+  if (mode_ != ScreenMode::Cards) from_checkin_ = mode_ == ScreenMode::Checkin;
   mode_ = ScreenMode::Cards;
   subject_filter_ = subject;
   checkin_dialog_task_.clear();
@@ -108,6 +131,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::openQuestions(
     error_message_ = "设备未绑定学习档案";
     return std::nullopt;
   }
+  if (mode_ != ScreenMode::Questions) from_checkin_ = mode_ == ScreenMode::Checkin;
   mode_ = ScreenMode::Questions;
   subject_filter_ = subject;
   checkin_dialog_task_.clear();
@@ -199,6 +223,14 @@ std::optional<AsyncRequestSpec> AcceleratorSession::selectSubject(
   return std::nullopt;
 }
 
+std::optional<AsyncRequestSpec> AcceleratorSession::openReview(bool advance) {
+  if (busy_ || !configured_ || alarm_active_ || write_uncertain_) return std::nullopt;
+  if (advance && (!reviewingMistakes() || !card_ || (!card_flipped_ && !card_->formula_unsupported)))
+    return std::nullopt;
+  review_index_ = advance ? review_index_ + 1 : 0;
+  return openCards("mistakes-" + std::to_string(review_index_));
+}
+
 bool AcceleratorSession::flipCard() {
   if (alarm_active_ || busy_ || write_uncertain_ || mode_ != ScreenMode::Cards ||
       !card_.has_value() || card_->formula_unsupported) {
@@ -210,7 +242,7 @@ bool AcceleratorSession::flipCard() {
 
 std::optional<AsyncRequestSpec> AcceleratorSession::rateCard(
     CardRating rating) {
-  if (alarm_active_ || busy_ || write_uncertain_ || mode_ != ScreenMode::Cards ||
+  if (reviewingMistakes() || alarm_active_ || busy_ || write_uncertain_ || mode_ != ScreenMode::Cards ||
       !card_.has_value() || !card_flipped_ || card_->formula_unsupported ||
       !item_version_.valid()) {
     return std::nullopt;
@@ -248,6 +280,13 @@ std::optional<AsyncRequestSpec> AcceleratorSession::submitOrNextQuestion() {
     answer_result_.reset();
     selected_choice_.reset();
     item_version_ = {};
+    if (next_question_) {
+      question_ = next_question_->question;
+      subjects_ = next_question_->subjects;
+      item_version_ = next_question_->summary.version();
+      next_question_.reset();
+      return std::nullopt;
+    }
     return IssueRequest(AsyncOpKind::FetchQuestion);
   }
   if (!selected_choice_.has_value() || !item_version_.valid()) {
@@ -400,7 +439,7 @@ bool AcceleratorSession::completeWrite(
     // IMPORTANT: Keep current card/question/checkin context on screen and NEVER
     // swap in a new revision to auto-replay. If `NetworkUncertain`, `write_uncertain_`
     // blocks further submit until the user explicitly refreshes to verify.
-    ApplyFailure(outcome.ok() ? ApiOutcome{ErrorKind::Protocol, 0, "提交响应为空"}
+    ApplyFailure(outcome.ok() ? ApiOutcome{ErrorKind::NetworkUncertain, 0, "提交响应为空，请刷新核对"}
                               : outcome);
     return true;
   }
@@ -410,7 +449,19 @@ bool AcceleratorSession::completeWrite(
   // Consume the item version immediately so the same revision can never be reused.
   item_version_ = {};
 
+  const auto& next = write_res->next;
+  const bool matching = next && write_res->next_subject == subject_filter_ &&
+      next->summary.student == summary_->student && next->summary.revision == summary_->revision &&
+      next->summary.today == summary_->today && next->summary.grade == summary_->grade;
   if (op == AsyncOpKind::SubmitCardReview) {
+    if (matching && card_ && next->card && next->card->id != card_->id &&
+        next->card->grade == summary_->grade && mode_ == ScreenMode::Cards) {
+      card_ = next->card;
+      subjects_ = next->subjects;
+      card_flipped_ = false;
+      item_version_ = summary_->version();
+      return true;
+    }
     card_.reset();
     card_flipped_ = false;
     if (mode_ == ScreenMode::Cards) {
@@ -419,6 +470,9 @@ bool AcceleratorSession::completeWrite(
     }
   } else if (op == AsyncOpKind::SubmitAnswer) {
     answer_result_ = write_res->result;
+    if (matching && question_ && next->question && next->question->id != question_->id &&
+        next->question->grade == summary_->grade && mode_ == ScreenMode::Questions)
+      next_question_ = next;
   } else if (op == AsyncOpKind::SubmitCheckin) {
     checkin_dialog_task_.clear();
   }

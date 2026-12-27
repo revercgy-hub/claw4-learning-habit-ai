@@ -307,7 +307,7 @@ int Claw4Audio::Write(const int16_t* data, int samples) {
         reference_write_in_flight_ = true;
     }
     std::array<int32_t, 512> buffer{};
-    const int volume = std::clamp(output_volume_, 0, 100);
+    const int volume = std::clamp(PreviewVolume(), 0, 100);
     const int64_t factor = int64_t(volume) * volume * 65536 / 10000;
     int total = 0;
     while (total < samples) {

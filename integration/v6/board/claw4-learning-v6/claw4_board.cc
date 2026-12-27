@@ -1,4 +1,5 @@
 #include "wifi_board.h"
+#include <wifi_manager.h>
 #include "config.h"
 #include "sdkconfig.h"
 #include "claw4_audio.h"
@@ -72,15 +73,15 @@ class Claw4Display final : public LcdDisplay {
         if (chat_button_mode_ != mode) {
             chat_button_mode_ = mode;
             if (mode == ChatButtonMode::Hidden) {
-                lv_obj_add_flag(chat_button_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_add_state(chat_button_, LV_STATE_DISABLED);
             } else {
                 const bool interrupt = mode == ChatButtonMode::Interrupt;
-                const char* label = mode == ChatButtonMode::Start ? "开始对话" :
+                const char* label = mode == ChatButtonMode::Start ? "小智对话" :
                                     interrupt ? "打断对话" : "继续听我说";
                 lv_label_set_text(chat_button_label_, label);
                 lv_label_set_text(chat_button_icon_, interrupt ? MATERIAL_SYMBOLS_STOP : MATERIAL_SYMBOLS_MIC);
                 ChatColor(chat_button_, interrupt ? 0x75485E : 0x2E6D5D);
-                lv_obj_remove_flag(chat_button_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_remove_state(chat_button_, LV_STATE_DISABLED);
             }
         }
         lvgl_port_unlock();
@@ -90,6 +91,153 @@ class Claw4Display final : public LcdDisplay {
         lv_obj_set_style_bg_color(obj, lv_color_hex(color), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
     }
+    lv_obj_t *controls_ = nullptr, *sliders_[2]{}, *values_[2]{}, *delay_[3]{};
+    lv_obj_t *network_ = nullptr, *wifi_info_ = nullptr, *wifi_confirm_ = nullptr;
+    int dim_minutes_ = 0, restore_level_ = 65;
+    bool dimmed_ = false;
+
+    void UpdateDim() {
+        const bool dim = dim_minutes_ && !Claw4TimerPreviewIsRinging() &&
+            lv_display_get_inactive_time(display_) >= static_cast<uint32_t>(dim_minutes_ * 60000);
+        if (dim == dimmed_) return;
+        auto* light = Board::GetInstance().GetBacklight();
+        if (!light) return;
+        if (dim) restore_level_ = light->brightness();
+        light->SetBrightness(dim ? 10 : restore_level_, false);
+        dimmed_ = dim;
+    }
+
+    void ShowControls() {
+        auto* light = Board::GetInstance().GetBacklight();
+        auto* audio = static_cast<Claw4Audio*>(Board::GetInstance().GetAudioCodec());
+        if (!light || !audio || !controls_) return;
+        UpdateDim();
+        for (int i : {0, 1}) {
+            int value = i ? audio->PreviewVolume() : light->brightness();
+            lv_slider_set_value(sliders_[i], value, LV_ANIM_OFF);
+            lv_label_set_text_fmt(values_[i], "%d%%", value);
+        }
+        lv_obj_remove_flag(controls_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    void BuildControls() {
+        controls_ = lv_obj_create(lv_display_get_layer_top(display_));
+        lv_obj_set_size(controls_, 684, 664);
+        lv_obj_center(controls_);
+        lv_obj_set_style_pad_all(controls_, 30, 0);
+        lv_obj_set_style_radius(controls_, 32, 0);
+        lv_obj_remove_flag(controls_, LV_OBJ_FLAG_SCROLLABLE);
+        ChatColor(controls_, 0xF8FAFF);
+        auto text = [&](const char* str, int x, int y) {
+            auto* obj = lv_label_create(controls_);
+            Claw4UiSetTextSize(obj, 384);
+            lv_obj_set_style_text_color(obj, lv_color_hex(0x183D4C), 0);
+            lv_label_set_text(obj, str);
+            lv_obj_set_pos(obj, x, y);
+            return obj;
+        };
+        auto button = [&](const char* str, int x, int y) {
+            auto* obj = lv_button_create(controls_);
+            lv_obj_set_size(obj, 180, 70);
+            lv_obj_set_pos(obj, x, y);
+            ChatColor(obj, 0x365979);
+            auto* label = lv_label_create(obj);
+            Claw4UiSetTextSize(label, 384);
+            lv_label_set_text(label, str);
+            lv_obj_center(label);
+            return obj;
+        };
+        text("设备设置", 4, 10);
+        lv_obj_add_event_cb(button("返回首页", 434, 0), [](lv_event_t* e) {
+            lv_obj_add_flag(static_cast<lv_obj_t*>(lv_event_get_user_data(e)), LV_OBJ_FLAG_HIDDEN);
+        }, LV_EVENT_CLICKED, controls_);
+        for (int i : {0, 1}) {
+            const int y = 95 + 136 * i;
+            text(i ? "扬声器音量" : "屏幕亮度", 6, y);
+            values_[i] = text("", 510, y);
+            auto* slider = sliders_[i] = lv_slider_create(controls_);
+            lv_obj_set_size(slider, 550, 30);
+            lv_obj_set_pos(slider, 30, y + 66);
+            lv_obj_set_ext_click_area(slider, 16);
+            lv_slider_set_range(slider, i ? 0 : 10, 100);
+            lv_obj_add_event_cb(slider, [](lv_event_t* e) {
+                auto* self = static_cast<Claw4Display*>(lv_event_get_user_data(e));
+                auto* target = lv_event_get_target_obj(e);
+                const int value = lv_slider_get_value(target);
+                const bool sound = target == self->sliders_[1];
+                lv_label_set_text_fmt(self->values_[sound], "%d%%", value);
+                auto& board = Board::GetInstance();
+                if (sound) static_cast<Claw4Audio*>(board.GetAudioCodec())->PreviewVolume(value);
+                else board.GetBacklight()->SetBrightness(value, false);
+            }, LV_EVENT_VALUE_CHANGED, this);
+        }
+        text("无操作后调暗", 6, 372);
+        for (int i : {0, 1, 2}) {
+            delay_[i] = button(i == 0 ? "关闭" : i == 1 ? "1 分钟" : "5 分钟", 6 + 210 * i, 440);
+            if (!i) ChatColor(delay_[i], 0x157460);
+            lv_obj_add_event_cb(delay_[i], [](lv_event_t* e) {
+                auto* self = static_cast<Claw4Display*>(lv_event_get_user_data(e));
+                for (int j : {0, 1, 2}) {
+                    bool hit = lv_event_get_target_obj(e) == self->delay_[j];
+                    ChatColor(self->delay_[j], hit ? 0x157460 : 0x365979);
+                    if (hit) self->dim_minutes_ = j == 2 ? 5 : j;
+                }
+            }, LV_EVENT_CLICKED, this);
+        }
+        text("本次开机有效", 6, 544);
+        auto* network_button = button("网络设置", 434, 530);
+        network_ = lv_obj_create(controls_);
+        lv_obj_set_size(network_, 618, 596);
+        lv_obj_set_pos(network_, 0, 0);
+        lv_obj_set_style_pad_all(network_, 0, 0);
+        lv_obj_remove_flag(network_, LV_OBJ_FLAG_SCROLLABLE);
+        ChatColor(network_, 0xF8FAFF);
+        auto inside = [&](lv_obj_t* child) { lv_obj_set_parent(child, network_); };
+        inside(text("网络设置", 20, 28));
+        auto* back = button("返回设置", 410, 14);
+        inside(back);
+        lv_obj_add_event_cb(back, [](lv_event_t* e) {
+            lv_obj_add_flag(static_cast<lv_obj_t*>(lv_event_get_user_data(e)), LV_OBJ_FLAG_HIDDEN);
+        }, LV_EVENT_CLICKED, network_);
+        wifi_info_ = text("", 20, 108);
+        inside(wifi_info_);
+        auto* configure = button("重新配网", 20, 174);
+        inside(configure);
+        wifi_confirm_ = button("确认断开", 230, 174);
+        inside(wifi_confirm_);
+        inside(text("配网会断开当前连接和对话", 20, 265));
+        inside(text("4G  ·  当前固件未接入", 20, 360));
+        inside(text("学习和对话需要家庭局域网", 20, 422));
+        lv_obj_add_event_cb(network_button, [](lv_event_t* e) {
+            auto* self = static_cast<Claw4Display*>(lv_event_get_user_data(e));
+            auto& wifi = WifiManager::GetInstance();
+            if (wifi.IsConnected())
+                lv_label_set_text_fmt(self->wifi_info_, "Wi-Fi  已连接    %d dBm", wifi.GetRssi());
+            else lv_label_set_text(self->wifi_info_, "Wi-Fi  未连接");
+            lv_obj_add_flag(self->wifi_confirm_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(self->network_, LV_OBJ_FLAG_HIDDEN);
+        }, LV_EVENT_CLICKED, this);
+        lv_obj_add_event_cb(configure, [](lv_event_t* e) {
+            lv_obj_remove_flag(static_cast<lv_obj_t*>(lv_event_get_user_data(e)), LV_OBJ_FLAG_HIDDEN);
+        }, LV_EVENT_CLICKED, wifi_confirm_);
+        lv_obj_add_event_cb(wifi_confirm_, [](lv_event_t* e) {
+            auto* self = static_cast<Claw4Display*>(lv_event_get_user_data(e));
+            if (Claw4TimerPreviewIsRinging()) return;
+            lv_obj_add_flag(self->network_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(self->controls_, LV_OBJ_FLAG_HIDDEN);
+            Application::GetInstance().Schedule([] {
+                if (!Claw4TimerPreviewIsRinging())
+                    static_cast<WifiBoard&>(Board::GetInstance()).EnterWifiConfigMode();
+            });
+        }, LV_EVENT_CLICKED, this);
+        lv_obj_add_flag(network_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(controls_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(Claw4PreviewPanelHost());
+        lv_timer_create([](lv_timer_t* timer) {
+            static_cast<Claw4Display*>(lv_timer_get_user_data(timer))->UpdateDim();
+        }, 500, this);
+    }
+
     void StyleChat() {
         if (!bottom_bar_ || !chat_message_label_ || !emoji_box_ || !lvgl_port_lock(1000)) return;
         ChatColor(container_, 0xE3EEF9);
@@ -114,23 +262,9 @@ class Claw4Display final : public LcdDisplay {
             Claw4UiSetTextSize(label, 314);
         }
 
-        ChatColor(emoji_box_, 0xFFFDF7);
-        lv_obj_set_size(emoji_box_, 216, 216);
-        lv_obj_set_style_radius(emoji_box_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(emoji_box_, 0, LV_PART_MAIN);
-        lv_obj_set_style_border_width(emoji_box_, 2, LV_PART_MAIN);
-        lv_obj_set_style_border_color(emoji_box_, lv_color_hex(0xBDD6D2), LV_PART_MAIN);
-        lv_obj_align(emoji_box_, LV_ALIGN_TOP_MID, 0, 212);
-        lv_obj_remove_flag(emoji_box_, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_center(emoji_label_);
-        lv_obj_set_style_text_color(emoji_label_, lv_color_hex(0x326C5D), LV_PART_MAIN);
-        for (auto* icon : {emoji_label_, emoji_image_}) {
-            const auto scale = icon == emoji_label_ ? 640 : 384;
-            lv_obj_set_style_transform_pivot_x(icon, lv_pct(50), LV_PART_MAIN);
-            lv_obj_set_style_transform_pivot_y(icon, lv_pct(50), LV_PART_MAIN);
-            lv_obj_set_style_transform_scale_x(icon, scale, LV_PART_MAIN);
-            lv_obj_set_style_transform_scale_y(icon, scale, LV_PART_MAIN);
-        }
+        // Keep the upstream animation owner alive, without a floating home overlay.
+        lv_obj_add_flag(emoji_box_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(emoji_box_, LV_OBJ_FLAG_CLICKABLE);
 
         ChatColor(bottom_bar_, 0xE4F4EB);
         lv_obj_set_size(bottom_bar_, 668, 140);
@@ -152,25 +286,25 @@ class Claw4Display final : public LcdDisplay {
             lv_obj_set_style_text_color(speaker_label_, lv_color_hex(0x32544B), LV_PART_MAIN);
         }
         if (!chat_button_) {
-            chat_button_ = lv_button_create(lv_obj_get_parent(bottom_bar_));
-            lv_obj_set_size(chat_button_, 226, 64);
-            lv_obj_align(chat_button_, LV_ALIGN_BOTTOM_MID, 0, -182);
-            lv_obj_set_style_pad_all(chat_button_, 0, LV_PART_MAIN);
-            chat_button_icon_ = Claw4UiAddIcon(chat_button_, MATERIAL_SYMBOLS_STOP, 0xFFFFFF);
-            lv_obj_align(chat_button_icon_, LV_ALIGN_LEFT_MID, 19, 0);
-            lv_obj_set_style_radius(chat_button_, 27, LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(chat_button_, LV_OPA_70, LV_STATE_PRESSED);
+            auto* home = lv_display_get_layer_top(display_);
+            auto* settings = Claw4UiShortcut(home, 370, "设置", MATERIAL_SYMBOLS_SETTINGS,
+                                             0xF0EAFB, 0xD9CCF5);
+            lv_obj_set_y(settings, 324);
+            lv_obj_add_event_cb(settings, [](lv_event_t* e) {
+                static_cast<Claw4Display*>(lv_event_get_user_data(e))->ShowControls();
+            }, LV_EVENT_CLICKED, this);
+            chat_button_ = Claw4UiShortcut(home, 26, "小智对话", MATERIAL_SYMBOLS_MIC,
+                                            0x2E6D5D, 0xC3F2DB, &chat_button_label_);
+            lv_obj_set_y(chat_button_, 324);
+            chat_button_icon_ = lv_obj_get_child(lv_obj_get_child(chat_button_, 0), 0);
+            lv_obj_set_style_text_color(chat_button_label_, lv_color_white(), LV_PART_MAIN);
             lv_obj_add_event_cb(chat_button_, [](lv_event_t* event) {
                 const auto* display = static_cast<Claw4Display*>(lv_event_get_user_data(event));
                 if (display->chat_button_mode_ != ChatButtonMode::Hidden)
                     Application::GetInstance().RequestChatButton(
                         display->chat_button_mode_ != ChatButtonMode::Interrupt);
             }, LV_EVENT_CLICKED, this);
-            chat_button_label_ = lv_label_create(chat_button_);
-            lv_obj_set_style_text_color(chat_button_label_, lv_color_white(), LV_PART_MAIN);
-            Claw4UiSetTextSize(chat_button_label_, 282);
-            lv_obj_align(chat_button_label_, LV_ALIGN_LEFT_MID, 66, 0);
-            lv_obj_add_flag(chat_button_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_state(chat_button_, LV_STATE_DISABLED);
         }
         lvgl_port_unlock();
     }
@@ -189,6 +323,10 @@ public:
 #ifdef CLAW4_LEARNING_PREVIEW
             Claw4LearningPreviewSetup(lv_display_get_layer_top(display_));
 #endif
+            if (lvgl_port_lock(1000)) {
+                BuildControls();
+                lvgl_port_unlock();
+            }
             preview_setup_ = true;
         }
 #endif
@@ -220,6 +358,10 @@ public:
         : LcdDisplay(io, panel, 720, 720) {
         lv_init();
         lvgl_port_cfg_t port = ESP_LVGL_PORT_INIT_CONFIG();
+#ifdef CLAW4_LEARNING_PREVIEW
+        // The default 7168 B overflowed inside lv_draw_sw_transform on P4.
+        port.task_stack = 16 * 1024;
+#endif
         ESP_ERROR_CHECK(lvgl_port_init(&port));
         lvgl_port_display_cfg_t config{};
         config.io_handle = io;
@@ -348,7 +490,17 @@ class Claw4Board final : public WifiBoard {
             const auto event = debounce.Sample(
                 current_pressed, uint64_t(esp_timer_get_time() / 1000));
             if (event == claw4::ButtonEvent::ShortPress) {
+#if defined(CONFIG_CLAW4_TIMER_PREVIEW) && !CONFIG_CLAW4_M0_DIAGNOSTICS
+                auto& app = Application::GetInstance();
+                const auto state = app.GetDeviceState();
+                if (!Claw4TimerPreviewIsRinging() &&
+                    (state == kDeviceStateIdle || state == kDeviceStateListening || state == kDeviceStateSpeaking)) {
+                    ESP_LOGI("Claw4V6", "POWER_KEY_CHAT listen=%d", state == kDeviceStateIdle);
+                    app.RequestChatButton(state == kDeviceStateIdle);
+                }
+#else
                 ESP_LOGI("Claw4V6", "POWER_KEY_SHORT detected; diagnostic has no power side effects");
+#endif
             } else if (event == claw4::ButtonEvent::LongPress) {
                 ESP_LOGI("Claw4V6", "POWER_KEY_LONG detected; diagnostic has no power side effects");
             }
@@ -360,7 +512,7 @@ class Claw4Board final : public WifiBoard {
         vTaskDelete(nullptr);
     }
     void StartPowerKeyDiagnostic() {
-        constexpr uint32_t kStackSize = 3072;
+        constexpr uint32_t kStackSize = 5120;
         constexpr UBaseType_t kPriority = 2;
         const BaseType_t result = xTaskCreate(PowerKeyTask, "v6_power_key",
                                               kStackSize, this, kPriority, nullptr);
@@ -859,7 +1011,7 @@ public:
         InitializeDisplay();
         InitializeTouch();
         audio_ = new Claw4Audio([this](bool enable) { SetOutput(8, enable); });
-#if CONFIG_CLAW4_M0_DIAGNOSTICS
+#if CONFIG_CLAW4_M0_DIAGNOSTICS || CONFIG_CLAW4_TIMER_PREVIEW
         StartPowerKeyDiagnostic();
 #endif
     }

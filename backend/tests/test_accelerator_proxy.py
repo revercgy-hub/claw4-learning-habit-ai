@@ -199,3 +199,87 @@ def test_non_https_remote_upstream_is_refused(monkeypatch: pytest.MonkeyPatch) -
         )
         assert res.status_code == 503
         assert "不安全" in res.json()["error"]
+
+
+def test_slow_post_does_not_block_health(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.setenv("CLAW4_ACCELERATOR_BASE_URL", "http://127.0.0.1:9443")
+    monkeypatch.setenv("CLAW4_ACCELERATOR_TOKEN", "isolated")
+    monkeypatch.setenv("CLAW4_ACCELERATOR_CHILD_ID", "child-1")
+    entered, release = Event(), Event()
+
+    def slow(request):
+        entered.set()
+        assert release.wait(6)
+        raise httpx.ReadTimeout("lost receipt")
+
+    monkeypatch.setattr(app.state, "accelerator_transport", httpx.MockTransport(slow), raising=False)
+    with TestClient(app) as client, ThreadPoolExecutor(2) as pool:
+        token = _register_pair_and_auth(client)
+        post = pool.submit(client.post, "/api/v1/children/child-1/accelerator/answers",
+                           headers={"Authorization": f"Bearer {token}"}, json={})
+        try:
+            assert entered.wait(3)
+            assert pool.submit(client.get, "/health").result(timeout=2).status_code == 200
+            assert not post.done()
+        finally:
+            release.set()
+        assert post.result(timeout=3).status_code == 502
+
+
+def test_synthetic_roster_only_explicit_validation_loopback(monkeypatch):
+    import pytest
+    from app.accelerator_proxy import AcceleratorProxyConfig, validation_profile
+    cfg = AcceleratorProxyConfig("http://127.0.0.1:3104", "test", "bound")
+    monkeypatch.delenv("CLAW4_SYNTHETIC_ROSTER", raising=False)
+    assert validation_profile(cfg, None) == (cfg, 0)
+    with pytest.raises(ValueError):
+        validation_profile(cfg, "7")
+    monkeypatch.setenv("CLAW4_SYNTHETIC_ROSTER", "1")
+    monkeypatch.setenv("CLAW4_VALIDATION_ACCELERATOR", "1")
+    for key, port in (("7", 3105), ("8", 3106), ("9", 3104)):
+        route, grade = validation_profile(cfg, key)
+        assert route.base_url == f"http://127.0.0.1:{port}" and grade == int(key)
+        assert route.bound_family_child_id == cfg.bound_family_child_id
+    for key in ("", "other", "07", "7/../../"):
+        with pytest.raises(ValueError):
+            validation_profile(cfg, key)
+    with pytest.raises(ValueError):
+        validation_profile(AcceleratorProxyConfig("https://example.org", "test", "bound"), "7")
+
+
+def test_explicit_family_student_mapping(monkeypatch):
+    monkeypatch.setenv("CLAW4_ACCELERATOR_BASE_URL", "https://accelerator.home.arpa")
+    monkeypatch.setenv("CLAW4_ACCELERATOR_TOKEN", "test-only")
+    monkeypatch.setenv("CLAW4_ACCELERATOR_CHILD_ID", "child-1")
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        if req.url.path.endswith("/students"):
+            return httpx.Response(200, json={"students": [
+                {"student": key, "name": "test", "grade": "grade7", "extra": "private"}
+                for key in ["alpha", "beta", "other"]]})
+        return httpx.Response(200, json={"student": req.url.params["student"]})
+
+    monkeypatch.setattr(app.state, "accelerator_transport", httpx.MockTransport(handler), raising=False)
+    with TestClient(app) as client:
+        token = _register_pair_and_auth(client)
+        prefix = "/api/v1/children/child-1/accelerator/"
+        h = {"Authorization": "Bearer " + token}
+        assert client.get(prefix+"students", headers=h).status_code == 403
+        monkeypatch.setenv("CLAW4_ACCELERATOR_STUDENTS", "alpha,beta")
+        assert client.get(prefix+"today?student=other", headers=h).status_code == 403
+        assert client.post(prefix+"answers?student=beta", headers=h, json={"student":"alpha"}).status_code == 409
+        assert not seen
+        roster = client.get(prefix+"students", headers=h).json()
+        assert roster["defaultStudent"] == "alpha"
+        assert [s["student"] for s in roster["students"]] == ["alpha", "beta"]
+        assert "extra" not in roster["students"][0]
+        assert client.get(prefix+"today", headers=h).json()["student"] == "alpha"
+        assert client.get(prefix+"cards?subject=math&student=beta", headers=h).json()["student"] == "beta"
+        assert seen[-1].url.params["subject"] == "math"
+        assert client.post(prefix+"answers?student=beta", headers=h, json={"student":"beta"}).status_code == 200
+        assert seen[-1].url.params["student"] == "beta"

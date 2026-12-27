@@ -1,5 +1,6 @@
 #include "accelerator_lvgl_view.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -76,7 +77,9 @@ lv_obj_t* MakeLabel(lv_obj_t* parent, const char* text, int x, int y,
   lv_label_set_text(lbl, text);
   lv_obj_set_pos(lbl, x, y);
   lv_obj_set_style_text_color(lbl, lv_color_hex(color), LV_PART_MAIN);
-  if (styler) styler(lbl, scale);
+  // Center scaling a fixed-width label shifts the first glyph beyond its parent.
+  // Use native font sizes for wrapped text so layout and visible edges agree.
+  if (styler) styler(lbl, width > 0 && scale != 384 ? 256 : scale);
   if (width > 0) {
     lv_obj_set_width(lbl, width);
     lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
@@ -124,20 +127,6 @@ lv_obj_t* MakeBtn(lv_obj_t* parent, const char* text, int x, int y, int w,
       },
       LV_EVENT_DELETE, binding);
   return btn;
-}
-
-const char* ModeLabel(ScreenMode mode) {
-  switch (mode) {
-    case ScreenMode::Today:
-      return "今日学习";
-    case ScreenMode::Cards:
-      return "记忆闪卡";
-    case ScreenMode::Questions:
-      return "启发刷题";
-    case ScreenMode::Checkin:
-      return "每日打卡";
-  }
-  return "今日学习";
 }
 
 std::string CurrentSubjectDisplay(const AcceleratorSession& session) {
@@ -197,7 +186,7 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
       LV_EVENT_DELETE, slot);
 
   // --- Header (y: 14..70, height 56) ---
-  w.nav_btn = MakeBtn(w.root, "< 首页", 18, 14, 108, 52, kWhite, kInk, slot,
+  w.nav_btn = MakeBtn(w.root, "返回上页", 18, 8, 160, 62, kTealDark, kWhite, slot,
                       AcceleratorUiAction::BackToHome, style_text, 256,
                       &w.nav_label);
   w.title_label = MakeLabel(w.root, "学习加速器", 22, 24, kInk, style_text, 284,
@@ -206,19 +195,14 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
 
   w.coins_badge = lv_obj_create(w.root);
   StyleSurface(w.coins_badge, kAmber, 16);
-  lv_obj_set_pos(w.coins_badge, 294, 16);
-  lv_obj_set_size(w.coins_badge, 112, 48);
+  lv_obj_set_pos(w.coins_badge, 278, 10);
+  lv_obj_set_size(w.coins_badge, 212, 58);
   lv_obj_remove_flag(w.coins_badge, LV_OBJ_FLAG_SCROLLABLE);
   w.coins_label =
       MakeLabel(w.coins_badge, "0 币", 0, 0, kInk, style_text, 256);
   lv_obj_center(w.coins_label);
 
-  w.focus_mode_btn = MakeBtn(w.root, "专注", 414, 14, 78, 52, kMintSoft, kInk,
-                             slot, AcceleratorUiAction::SwitchToFocusTasks,
-                             style_text, 256);
-  w.refresh_btn = MakeBtn(w.root, "刷新", 500, 14, 78, 52, kWhite, kInk, slot,
-                          AcceleratorUiAction::Refresh, style_text, 256);
-  w.close_btn = MakeBtn(w.root, "关闭", 586, 14, 80, 52, kLilac, kInk, slot,
+  w.close_btn = MakeBtn(w.root, "设备首页", 506, 8, 160, 62, kLilac, kInk, slot,
                         AcceleratorUiAction::CloseLearningPanel, style_text,
                         256);
 
@@ -252,15 +236,23 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   lv_obj_set_pos(w.hero_card, 0, 4);
   lv_obj_set_size(w.hero_card, 648, 210);
   lv_obj_remove_flag(w.hero_card, LV_OBJ_FLAG_SCROLLABLE);
-  w.hero_date = MakeLabel(w.hero_card, "2026 / 12 / 26", 28, 22, 0xCBEFE0,
+  w.hero_date = MakeLabel(w.hero_card, "2026 / 12 / 26", 24, 16, 0xE6F7EF,
                           style_text, 256, 592);
-  w.hero_heading = MakeLabel(w.hero_card, "今日学习", 28, 64, 0xFFFFFF,
-                             style_text, 340, 592);
-  w.hero_sub = MakeLabel(w.hero_card, "已完成 0 / 5 项任务", 28, 122, 0xE6F7EF,
+  w.hero_heading = MakeLabel(w.hero_card, "今日学习", 24, 58, 0xFFFFFF,
+                             style_text, 384, 182);
+  w.hero_sub = MakeLabel(w.hero_card, "已完成 0 / 5 项任务", 24, 121, 0xE6F7EF,
                          style_text, 256, 592);
+  const char* demo_names[] = {"小七", "小八", "学习少年"};
+  for (int i = 0; i < 3; ++i) {
+    w.demo_buttons[i] = MakeBtn(w.hero_card, demo_names[i], 210 + 140 * i, 52,
+        134, 60, kWhite, kInk, slot,
+        static_cast<AcceleratorUiAction>(static_cast<int>(AcceleratorUiAction::DemoSeven) + i),
+        style_text, 256);
+    SetVisible(w.demo_buttons[i], false);
+  }
   w.hero_bar = lv_bar_create(w.hero_card);
-  lv_obj_set_pos(w.hero_bar, 28, 168);
-  lv_obj_set_size(w.hero_bar, 592, 14);
+  lv_obj_set_pos(w.hero_bar, 24, 168);
+  lv_obj_set_size(w.hero_bar, 600, 14);
   lv_bar_set_range(w.hero_bar, 0, 100);
   lv_obj_set_style_bg_color(w.hero_bar, lv_color_hex(kTealDark), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(w.hero_bar, LV_OPA_COVER, LV_PART_MAIN);
@@ -274,13 +266,13 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   lv_obj_set_style_border_width(w.cards_tile, 2, LV_PART_MAIN);
   lv_obj_set_style_border_color(w.cards_tile, lv_color_hex(kBorder),
                                 LV_PART_MAIN);
-  MakeLabel(w.cards_tile, "记忆闪卡", 24, 24, kInk, style_text, 296, 260);
-  MakeLabel(w.cards_tile, "FSRS 到期与新卡复习", 24, 70, kMuted, style_text,
+  MakeLabel(w.cards_tile, "记忆闪卡", 22, 16, kInk, style_text, 384, 266);
+  MakeLabel(w.cards_tile, "复习旧卡，学习新卡", 22, 68, kMuted, style_text,
             240, 266);
-  w.cards_tile_count = MakeLabel(w.cards_tile, "0 / 15 张", 24, 118, kTeal,
-                                 style_text, 284, 266);
+  w.cards_tile_count = MakeLabel(w.cards_tile, "0 / 15 张", 22, 108, kTeal,
+                                 style_text, 384, 266);
   w.cards_tile_bar = lv_bar_create(w.cards_tile);
-  lv_obj_set_pos(w.cards_tile_bar, 24, 168);
+  lv_obj_set_pos(w.cards_tile_bar, 22, 170);
   lv_obj_set_size(w.cards_tile_bar, 266, 12);
   lv_bar_set_range(w.cards_tile_bar, 0, 100);
   lv_obj_set_style_bg_color(w.cards_tile_bar, lv_color_hex(kMintSoft),
@@ -294,13 +286,13 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   lv_obj_set_style_border_width(w.questions_tile, 2, LV_PART_MAIN);
   lv_obj_set_style_border_color(w.questions_tile, lv_color_hex(kBorder),
                                 LV_PART_MAIN);
-  MakeLabel(w.questions_tile, "启发刷题", 24, 24, kInk, style_text, 296, 260);
-  MakeLabel(w.questions_tile, "同步当前教材章节单选题", 24, 70, kMuted,
+  MakeLabel(w.questions_tile, "启发刷题", 22, 16, kInk, style_text, 384, 266);
+  MakeLabel(w.questions_tile, "练习当前章节单选题", 22, 68, kMuted,
             style_text, 240, 266);
-  w.questions_tile_count = MakeLabel(w.questions_tile, "0 / 20 题", 24, 118,
-                                     kTeal, style_text, 284, 266);
+  w.questions_tile_count = MakeLabel(w.questions_tile, "0 / 20 题", 22, 108,
+                                     kTeal, style_text, 384, 266);
   w.questions_tile_bar = lv_bar_create(w.questions_tile);
-  lv_obj_set_pos(w.questions_tile_bar, 24, 168);
+  lv_obj_set_pos(w.questions_tile_bar, 22, 170);
   lv_obj_set_size(w.questions_tile_bar, 266, 12);
   lv_bar_set_range(w.questions_tile_bar, 0, 100);
   lv_obj_set_style_bg_color(w.questions_tile_bar, lv_color_hex(kMintSoft),
@@ -309,15 +301,17 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
                             LV_PART_INDICATOR);
 
   w.checkin_banner =
-      MakeBtn(w.today_view, "", 0, 462, 648, 96, kMint, kInk, slot,
+      MakeBtn(w.today_view, "", 0, 462, 400, 96, kMint, kInk, slot,
               AcceleratorUiAction::OpenCheckin, style_text, 256);
-  MakeLabel(w.checkin_banner, "每日打卡与线下任务提交", 26, 28, kInk,
-            style_text, 290, 380);
-  w.checkin_streak_label = MakeLabel(w.checkin_banner, "连续 0 天  >", 420, 30,
-                                     kTealDark, style_text, 276, 204);
-  lv_obj_set_style_text_align(w.checkin_streak_label, LV_TEXT_ALIGN_RIGHT,
+  MakeLabel(w.checkin_banner, "日常任务与周末试卷", 22, 8, kInk,
+            style_text, 384, 356);
+  w.checkin_streak_label = MakeLabel(w.checkin_banner, "连续 0 天  >", 22, 53,
+                                     kTealDark, style_text, 256, 360);
+  lv_obj_set_style_text_align(w.checkin_streak_label, LV_TEXT_ALIGN_LEFT,
                               LV_PART_MAIN);
 
+  w.review_entry = MakeBtn(w.today_view, "错题复习", 416, 462, 232, 96, kLilac,
+                           kInk, slot, AcceleratorUiAction::OpenReview, style_text, 384);
   // --- Shared Subject Filter Bar for Cards & Questions (y: 78..130) ---
   w.lesson_bar = lv_obj_create(w.root);
   StyleSurface(w.lesson_bar, kPaper, 0);
@@ -358,17 +352,19 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   lv_obj_set_style_pad_row(w.card_paper, 14, LV_PART_MAIN);
   lv_obj_set_scroll_dir(w.card_paper, LV_DIR_VER);
 
-  w.card_meta = MakeLabel(w.card_paper, "", 0, 0, kTeal, style_text, 244, 590);
-  w.card_front = MakeLabel(w.card_paper, "", 0, 0, kInk, style_text, 296, 590);
+  w.card_meta = MakeLabel(w.card_paper, "", 0, 0, kTeal, style_text, 256, 590);
+  w.card_front = MakeLabel(w.card_paper, "", 0, 0, kInk, style_text, 384, 590);
   w.card_divider = lv_obj_create(w.card_paper);
   StyleSurface(w.card_divider, kBorder, 0);
   lv_obj_set_size(w.card_divider, 590, 2);
   w.card_back =
-      MakeLabel(w.card_paper, "", 0, 0, kTealDark, style_text, 276, 590);
+      MakeLabel(w.card_paper, "", 0, 0, kTealDark, style_text, 384, 590);
 
   w.flip_btn = MakeBtn(w.cards_view, "翻看答案", 0, 438, 648, 74, kTeal,
                        0xFFFFFF, slot, AcceleratorUiAction::FlipCard,
-                       style_text, 296);
+                       style_text, 296, &w.flip_label);
+  w.review_next = MakeBtn(w.cards_view, "下一道错题", 0, 438, 648, 74, kTealDark,
+                          kWhite, slot, AcceleratorUiAction::NextReview, style_text, 296);
 
   w.rate_row = lv_obj_create(w.cards_view);
   StyleSurface(w.rate_row, kPaper, 0);
@@ -405,13 +401,15 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   StyleSurface(w.q_scroll, kWhite, 22, 2, kBorder);
   lv_obj_set_pos(w.q_scroll, 0, 0);
   lv_obj_set_size(w.q_scroll, 648, 426);
-  lv_obj_set_style_pad_all(w.q_scroll, 20, LV_PART_MAIN);
-  lv_obj_set_flex_flow(w.q_scroll, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_row(w.q_scroll, 10, LV_PART_MAIN);
+  lv_obj_set_style_pad_all(w.q_scroll, 16, LV_PART_MAIN);
+  lv_obj_set_style_pad_ver(w.q_scroll, 12, LV_PART_MAIN);
+  lv_obj_set_flex_flow(w.q_scroll, LV_FLEX_FLOW_ROW_WRAP);
+  lv_obj_set_style_pad_column(w.q_scroll, 12, LV_PART_MAIN);
+  lv_obj_set_style_pad_row(w.q_scroll, 8, LV_PART_MAIN);
   lv_obj_set_scroll_dir(w.q_scroll, LV_DIR_VER);
 
-  w.q_meta = MakeLabel(w.q_scroll, "", 0, 0, kTeal, style_text, 240, 596);
-  w.q_stem = MakeLabel(w.q_scroll, "", 0, 0, kInk, style_text, 276, 596);
+  w.q_meta = MakeLabel(w.q_scroll, "", 0, 0, kTeal, style_text, 256, 596);
+  w.q_stem = MakeLabel(w.q_scroll, "", 0, 0, kInk, style_text, 384, 596);
 
   w.q_explain_box = lv_obj_create(w.q_scroll);
   StyleSurface(w.q_explain_box, kMintSoft, 14, 1, kBorder);
@@ -423,7 +421,7 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   w.q_explain_title =
       MakeLabel(w.q_explain_box, "", 0, 0, kTealDark, style_text, 264, 564);
   w.q_explain_body =
-      MakeLabel(w.q_explain_box, "", 0, 0, kInk, style_text, 248, 564);
+      MakeLabel(w.q_explain_box, "", 0, 0, kInk, style_text, 384, 564);
 
   const AcceleratorUiAction opt_actions[4] = {
       AcceleratorUiAction::Option0,
@@ -437,10 +435,11 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
     lv_obj_set_width(btn, 596);
     lv_obj_set_height(btn, LV_SIZE_CONTENT);
     lv_obj_set_style_min_height(btn, 56, LV_PART_MAIN);
-    lv_obj_set_style_pad_ver(btn, 12, LV_PART_MAIN);
-    lv_obj_set_style_pad_hor(btn, 16, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(btn, 6, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(btn, 12, LV_PART_MAIN);
 
-    auto* lbl = MakeLabel(btn, "", 0, 0, kInk, style_text, 256, 558);
+    auto* lbl = MakeLabel(btn, "", 0, 0, kInk, style_text, 384, 558);
+    lv_obj_set_align(lbl, LV_ALIGN_LEFT_MID);
     w.q_opt_btns[i] = btn;
     w.q_opt_labels[i] = lbl;
 
@@ -502,14 +501,15 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
                                 LV_PART_MAIN);
   }
 
-  const AcceleratorUiAction off_actions[3] = {
+  const AcceleratorUiAction off_actions[4] = {
       AcceleratorUiAction::PromptOffline0,
       AcceleratorUiAction::PromptOffline1,
       AcceleratorUiAction::PromptOffline2,
+      AcceleratorUiAction::PromptOffline3,
   };
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 4; ++i) {
     w.chk_offline_rows[i] =
-        MakeBtn(w.checkin_view, "", 0, 214 + i * 88, 648, 78, kWhite, kInk,
+        MakeBtn(w.checkin_view, "", 0, 208 + i * 74, 648, 68, kWhite, kInk,
                 slot, off_actions[i], style_text, 256);
     lv_obj_set_style_border_width(w.chk_offline_rows[i], 2, LV_PART_MAIN);
     lv_obj_set_style_border_color(w.chk_offline_rows[i], lv_color_hex(kBorder),
@@ -523,8 +523,8 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   }
 
   w.chk_hint_label =
-      MakeLabel(w.checkin_view, "线下任务提交后由家长在督学端确认并发放金币。",
-                8, 492, kMuted, style_text, 240, 632);
+      MakeLabel(w.checkin_view, "提交后请家长确认，周末试卷单独记录。",
+                8, 514, kMuted, style_text, 240, 632);
 
   // Modal confirmation dialog inside Check-in view
   w.chk_dialog = lv_obj_create(w.checkin_view);
@@ -564,16 +564,11 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
 
   // Header
   SetVisible(w.nav_btn, mode != ScreenMode::Today);
+  (void)show_focus_switch;
   SetVisible(w.title_label, mode == ScreenMode::Today);
-  SetVisible(w.focus_mode_btn, show_focus_switch);
-  SetEnabled(w.nav_btn, !busy);
-  SetEnabled(w.refresh_btn, !busy);
-  SetEnabled(w.focus_mode_btn, !busy);
-
-  if (mode != ScreenMode::Today) {
-    std::string back_txt = std::string("< ") + ModeLabel(mode);
-    SetText(w.nav_label, back_txt.c_str());
-  } else if (sum.has_value()) {
+  lv_obj_set_x(w.coins_badge, mode == ScreenMode::Today ? 278 : 236);
+  SetEnabled(w.nav_btn, !session.alarmActive() && (!busy || session.activeRead()));
+  if (sum.has_value()) {
     std::string learner_hdr =
         sum->name + " · " +
         FormatGradeSemesterLabel(sum->grade, sum->semester_key);
@@ -583,8 +578,8 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
   }
 
   char coin_buf[32];
-  std::snprintf(coin_buf, sizeof(coin_buf), "%d 币",
-                sum.has_value() ? sum->available_coins : 0);
+  std::snprintf(coin_buf, sizeof(coin_buf), "今日获得 %d 币",
+                sum.has_value() ? sum->earned : 0);
   SetText(w.coins_label, coin_buf);
 
   // Hide all subviews first, then activate the matching one.
@@ -647,14 +642,21 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
     for (std::size_t i = 0; i < date_disp.size(); ++i) {
       if (date_disp[i] == '-') date_disp[i] = '/';
     }
-    date_disp += " · " + FormatGradeSemesterLabel(sum->grade, sum->semester_key);
+
+    if (sum->demo_grade) date_disp += "    ·    选择学生";
     SetText(w.hero_date, date_disp.c_str());
+    for (int i = 0; i < 3; ++i) {
+      const bool selected = sum->demo_grade == 7 + i;
+      SetVisible(w.demo_buttons[i], sum->demo_grade != 0);
+      SetBgColor(w.demo_buttons[i], selected ? kAmber : kWhite);
+      SetEnabled(w.demo_buttons[i], !busy && !session.writeUncertain());
+    }
     SetText(w.hero_heading, sum->checked_today ? "今日已打卡" : "今日学习");
 
     char sub_buf[96];
     std::snprintf(sub_buf, sizeof(sub_buf),
-                  "已完成 %d / %d 项核心任务 · 今日 +%d 币",
-                  sum->completed_core_count, sum->task_count, sum->earned);
+                  "核心任务  %d / %d    ·    已连续打卡 %d 天",
+                  sum->completed_core_count, sum->task_count, sum->streak);
     SetText(w.hero_sub, sub_buf);
 
     const int hero_pct =
@@ -683,12 +685,13 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
                      LV_ANIM_OFF);
 
     char streak_buf[48];
-    std::snprintf(streak_buf, sizeof(streak_buf), "连续 %d 天  >", sum->streak);
+    std::snprintf(streak_buf, sizeof(streak_buf), "查看任务  ·  %d 项已完成", sum->completed_core_count);
     SetText(w.checkin_streak_label, streak_buf);
 
     SetEnabled(w.cards_tile, !busy);
     SetEnabled(w.questions_tile, !busy);
     SetEnabled(w.checkin_banner, !busy);
+    SetEnabled(w.review_entry, !busy && !session.writeUncertain());
     return;
   }
 
@@ -714,7 +717,7 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
     SetEnabled(w.chk_core_rows[1], !busy);
 
     const bool show_offline = sum->task_count > 2;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
       const bool exists =
           show_offline && static_cast<std::size_t>(i) < sum->offline.size();
       SetVisible(w.chk_offline_rows[i], exists);
@@ -791,9 +794,19 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
   SetText(w.lesson_progress_label, prog_buf);
 
   if (mode == ScreenMode::Cards) {
+    const bool review = session.reviewingMistakes();
+    SetVisible(w.review_next, false);
+    SetVisible(w.lesson_bar, !review);
+    SetText(w.flip_label, review ? "查看答案与解析" : "翻看答案");
     const auto& card = session.currentCard();
     if (!card.has_value()) {
       SetVisible(w.status_box, true);
+      if (review) {
+        SetText(w.status_title, busy ? "正在读取错题" : "当前范围没有更多错题");
+        SetText(w.status_detail, "只显示当前学生、当前教材范围内未掌握的错题。");
+        SetText(w.status_action_label, "返回今日学习");
+        return;
+      }
       SetText(w.status_title,
               busy ? "正在获取记忆闪卡..." : "当前范围暂无可用闪卡");
       SetText(w.status_detail,
@@ -808,7 +821,10 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
                        " · " + card->subject + " · " + card->course.edition +
                        " · " + (card->review ? "到期复习" : "新卡") + "\n" +
                        card->course.unit + " · " + card->course.name;
+    if (review) meta = "错题复习  " + card->tag + "  ·  " + card->subject + "  ·  " + card->course.unit;
     SetText(w.card_meta, meta.c_str());
+    SetVisible(w.review_next, review && (session.cardFlipped() || card->formula_unsupported));
+    SetEnabled(w.review_next, !busy);
 
     if (card->formula_unsupported) {
       SetText(w.card_front,
@@ -820,6 +836,8 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
       return;
     }
 
+    if (card->display_front != lv_label_get_text(w.card_front))
+      lv_obj_scroll_to_y(w.card_paper, 0, LV_ANIM_OFF);
     SetText(w.card_front, card->display_front.c_str());
     const bool flipped = session.cardFlipped();
     SetVisible(w.card_divider, flipped);
@@ -829,9 +847,9 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
     }
     SetVisible(w.flip_btn, !flipped);
     SetEnabled(w.flip_btn, !busy);
-    SetVisible(w.rate_row, flipped);
+    SetVisible(w.rate_row, flipped && !review);
 
-    if (flipped) {
+    if (flipped && !review) {
       const std::string labels[4] = {
           "忘记了\n" + card->intervals.again,
           "困难\n" + card->intervals.hard,
@@ -862,6 +880,7 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
     std::string meta = FormatGradeSemesterLabel(q->grade, q->course.term) +
                        " · " + q->subject + " · " + q->course.edition + "\n" +
                        q->course.unit + " · " + q->course.name;
+    SetVisible(w.q_meta, true);
     SetText(w.q_meta, meta.c_str());
 
     if (q->formula_unsupported) {
@@ -874,6 +893,8 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
       return;
     }
 
+    if (q->display_stem != lv_label_get_text(w.q_stem))
+      lv_obj_scroll_to_y(w.q_scroll, 0, LV_ANIM_OFF);
     SetText(w.q_stem, q->display_stem.c_str());
     const auto& res = session.answerResult();
     SetVisible(w.q_explain_box, res.has_value());
@@ -915,6 +936,45 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
       lv_obj_set_style_border_color(w.q_opt_btns[i], lv_color_hex(border_c),
                                     LV_PART_MAIN);
       SetEnabled(w.q_opt_btns[i], !busy && !res.has_value());
+    }
+
+    // Compare the two layouts using actual glyph metrics, including forced breaks.
+    const auto height = [](lv_obj_t* label, int width) {
+      lv_point_t size{};
+      lv_text_get_size(&size, lv_label_get_text(label),
+                       lv_obj_get_style_text_font(label, LV_PART_MAIN),
+                       lv_obj_get_style_text_letter_space(label, LV_PART_MAIN),
+                       lv_obj_get_style_text_line_space(label, LV_PART_MAIN),
+                       width, LV_TEXT_FLAG_NONE);
+      return static_cast<int>(size.y);
+    };
+    const int count = static_cast<int>(q->display_options.size());
+    int half[2]{}, full[4]{};
+    int single = (count - 1) * 8;
+    for (int i = 0; i < count; ++i) {
+      half[i / 2] = std::max(half[i / 2], height(w.q_opt_labels[i], 270) + 18);
+      full[i] = std::max(64, height(w.q_opt_labels[i], 568) + 18);
+      single += full[i];
+    }
+    const int rows = (count + 1) / 2;
+    const int stem = height(w.q_stem, 596);
+    const int meta_height = height(w.q_meta, 596);
+    // 426 px panel minus borders, vertical padding and the inter-row gaps.
+    const int room = 398 - stem - 8;
+    const int preferred = (room - meta_height - rows * 8) / rows;
+    int grid = (rows - 1) * 8;
+    for (int row = 0; row < rows; ++row) {
+      half[row] = std::max(half[row], std::clamp(preferred, 70, 124));
+      grid += half[row];
+    }
+    const bool columns = grid <= single || grid + meta_height + 8 <= room;
+    const int needed = columns ? grid : single;
+    SetVisible(w.q_meta, needed + meta_height + 8 <= room);
+    for (int i = 0; i < count; ++i) {
+      const bool wide = !columns || (i == count - 1 && count % 2);
+      lv_obj_set_width(w.q_opt_labels[i], wide ? 568 : 270);
+      lv_obj_set_size(w.q_opt_btns[i], wide ? 596 : 298,
+                      columns ? half[i / 2] : full[i]);
     }
 
     SetText(w.q_submit_label, res.has_value() ? "下一题  >" : "提交答案");

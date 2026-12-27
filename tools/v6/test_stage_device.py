@@ -69,6 +69,7 @@ class TimerPreviewStageTests(unittest.TestCase):
             self.assertIn("clock_update_result == 0", ota.read_text())
             self.assertIn("if(CONFIG_CLAW4_TIMER_PREVIEW)", (main / "CMakeLists.txt").read_text())
             self.assertIn("font_noto_sans_common_20_4.bin", cmake.read_text())
+            self.assertIn("font_noto_sans_common_30_4.bin", cmake.read_text())
             self.assertIn("EMBED_FILES ${LANG_SOUNDS} ${COMMON_SOUNDS} ${CLAW4_UI_FONT}", cmake.read_text())
             self.assertIn("!CLAW4_M0_DIAGNOSTICS", (main / "Kconfig.projbuild").read_text())
             source = (main / "application.cc").read_text(encoding="utf-8")
@@ -81,6 +82,23 @@ class TimerPreviewStageTests(unittest.TestCase):
     def test_m0_refuses_preview_before_staging(self):
         with self.assertRaisesRegex(ValueError, "requires the M1 variant"):
             stage(Path("unused"), Path("unused"), timer_preview=True)
+
+    def test_read_only_pairing_is_exclusive_and_requires_tls(self):
+        with self.assertRaises(ValueError):
+            stage(Path("unused"), Path("unused"), "m1", existing_pairing_sha256="a" * 64)
+        with self.assertRaises(ValueError):
+            stage(Path("unused"), Path("unused"), "m1", learning_lan_ca=Path("unused"),
+                  existing_pairing_sha256="a" * 64, learning_usb_pairing_sha256="b" * 64)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            core = root / "main/claw4_learning_core"
+            core.mkdir(parents=True)
+            with self.assertRaises(ValueError):
+                stage_device.stage_existing_pairing(root, "invalid")
+            result = stage_device.stage_existing_pairing(root, "a" * 64)
+            include = core / "learning_existing_pairing.inc"
+            self.assertEqual(result, {"include_sha256": hashlib.sha256(include.read_bytes()).hexdigest()})
+            self.assertFalse((core / "learning_usb_pairing.inc").exists())
 
     def test_learning_lan_ca_is_scoped_and_recorded(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -133,6 +151,10 @@ class TimerPreviewStageTests(unittest.TestCase):
             (main / "application.h").write_text('    void SendMcpMessage(const std::string& payload);\n')
             (main / "application.cc").write_text('void Application::ResetProtocol() {\n}')
             files = stage_device.stage_learning_preview(root)
+            for component in ("client", "codec", "session", "text"):
+                name = f"accelerator/accelerator_{component}.cpp"
+                self.assertIn(name, files)
+                self.assertIn(f'"claw4_learning_core/{name}"', cmake.read_text())
             for name, digest in files.items():
                 path = main / "claw4_learning_core" / name
                 self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)

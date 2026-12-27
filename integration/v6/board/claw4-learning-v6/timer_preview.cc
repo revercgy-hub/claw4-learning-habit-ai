@@ -181,7 +181,7 @@ void Render() {
         else if (alarm_visual) std::snprintf(chip, sizeof(chip), "闹钟已确认");
         else if (focus_done) std::snprintf(chip, sizeof(chip), "专注完成");
         else if (running) std::snprintf(chip, sizeof(chip), "%s %s", paused ? "已暂停" : "专注中", focus);
-        else std::snprintf(chip, sizeof(chip), "专注计时与闹钟");
+        else std::snprintf(chip, sizeof(chip), "番茄时钟");
         const auto status = authority.status();
         can_set_alarm = storage_ok && status.calendar_allowed && !alarm_due;
         can_cancel_alarm = storage_ok && alarm_due && acknowledged_alarm.empty();
@@ -209,11 +209,11 @@ void Render() {
     Enable(close_panel, !ring_visible);
     if (ring_visible != shown_ringing) {
         if (ring_visible) {
-            lv_obj_set_height(panel, 566);
+            lv_obj_set_height(panel, 646);
             lv_obj_remove_flag(stop_alarm, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(stop_alarm, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_height(panel, 496);
+            lv_obj_set_height(panel, 576);
         }
         Claw4PreviewSetRinging(ring_visible);
         shown_ringing = ring_visible;
@@ -407,45 +407,49 @@ lv_obj_t* Button(lv_obj_t* parent, const char* text, int action, int x, int y,
 
 void Claw4TimerPreviewSetupUI(lv_obj_t* parent) {
     if (!lvgl_port_lock(1000)) return;
-    entry = Claw4UiShortcut(parent, 26, "专注与闹钟", MATERIAL_SYMBOLS_SCHEDULE, 0xEFF5FF, 0xCDDFF7, &entry_label);
+    entry = Claw4UiShortcut(parent, 26, "番茄时钟", MATERIAL_SYMBOLS_SCHEDULE, 0xEFF5FF, 0xCDDFF7, &entry_label);
     lv_obj_add_event_cb(entry, Click, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(7)));
-    panel = Card(Claw4PreviewPanelHost(), 0, 0, 620, 496, kSurface, 32);
+    panel = Card(Claw4PreviewPanelHost(), 0, 0, 620, 576, kSurface, 32);
     lv_obj_center(panel);
     lv_obj_set_pos(Claw4UiAddIcon(panel, MATERIAL_SYMBOLS_SCHEDULE, 0x306782), 24, 21);
-    auto* title = Label(panel, "专注与闹钟", 72, 19, kText);
+    auto* title = Label(panel, "番茄时钟", 72, 19, kText);
     Claw4UiSetTextSize(title, 320);
     close_panel = Button(panel, "收起", 8, 503, 18, 93, 44);
 
-    auto* focus_card = Card(panel, 20, 82, 580, 238, kCard, 19);
-    Label(focus_card, "专注计时", 20, 18, kMuted);
+    auto* focus_card = Card(panel, 20, 82, 580, 318, kCard, 19);
+    Label(focus_card, "番茄计时", 20, 18, kMuted);
     focus_state = Label(focus_card, "准备好了", 0, 0, kText);
     lv_obj_align(focus_state, LV_ALIGN_TOP_RIGHT, -22, 18);
-    focus_label = Label(focus_card, "00:00", 20, 47, 0x182A35);
+    focus_label = Label(focus_card, "00:00", 0, 0, 0x182A35);
     lv_obj_set_style_text_font(focus_label, &font_noto_sans_basic_30_4, LV_PART_MAIN);
-    lv_obj_set_style_transform_scale_x(focus_label, 512, LV_PART_MAIN);
-    lv_obj_set_style_transform_scale_y(focus_label, 512, LV_PART_MAIN);
+    // Center the glyph box before scaling. Leave room for 120:00 and descenders.
+    lv_obj_set_style_transform_pivot_x(focus_label, lv_pct(50), LV_PART_MAIN);
+    lv_obj_set_style_transform_pivot_y(focus_label, lv_pct(50), LV_PART_MAIN);
+    lv_obj_align(focus_label, LV_ALIGN_CENTER, 0, -35);
+    lv_obj_set_style_transform_scale_x(focus_label, 736, LV_PART_MAIN);
+    lv_obj_set_style_transform_scale_y(focus_label, 736, LV_PART_MAIN);
     focus_progress = lv_bar_create(focus_card);
-    lv_obj_set_pos(focus_progress, 20, 126);
+    lv_obj_set_pos(focus_progress, 20, 206);
     lv_obj_set_size(focus_progress, 540, 9);
     lv_bar_set_range(focus_progress, 0, 1000);
     lv_obj_set_style_bg_color(focus_progress, lv_color_hex(0xE7E3DC), LV_PART_MAIN);
     lv_obj_set_style_bg_color(focus_progress, lv_color_hex(0x46B78D), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(focus_progress, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(focus_progress, LV_OPA_COVER, LV_PART_INDICATOR);
-    focus_presets[0] = Button(focus_card, "1 分钟", kOneMinuteFocus, 20, 159, 86, 54);
-    focus_presets[1] = Button(focus_card, "5 分钟", 10, 116, 159, 86, 54);
-    focus_presets[2] = Button(focus_card, "25 分钟", 0, 212, 159, 97, 54, kMint, kText);
-    focus_pause = Button(focus_card, "暂停", kToggleFocusPause, 335, 159, 110, 54);
+    focus_presets[0] = Button(focus_card, "1 分钟", kOneMinuteFocus, 20, 239, 86, 54);
+    focus_presets[1] = Button(focus_card, "5 分钟", 10, 116, 239, 86, 54);
+    focus_presets[2] = Button(focus_card, "25 分钟", 0, 212, 239, 97, 54, kMint, kText);
+    focus_pause = Button(focus_card, "暂停", kToggleFocusPause, 335, 239, 110, 54);
     focus_pause_label = lv_obj_get_child(focus_pause, 0);
-    focus_cancel = Button(focus_card, "结束", 3, 455, 159, 105, 54);
+    focus_cancel = Button(focus_card, "结束", 3, 455, 239, 105, 54);
 
-    auto* alarm_card = Card(panel, 20, 338, 580, 132, kCard, 19);
+    auto* alarm_card = Card(panel, 20, 418, 580, 132, kCard, 19);
     lv_obj_set_pos(Claw4UiAddIcon(alarm_card, MATERIAL_SYMBOLS_ALARM, 0x865D31), 20, 17);
     Label(alarm_card, "一次性闹钟", 65, 20, kMuted);
     alarm_label = Label(alarm_card, "还没有设置闹钟", 20, 53, kText);
     alarm_set = Button(alarm_card, "1 分钟后", 9, 299, 39, 125, 54, kAmber, kText);
     alarm_cancel = Button(alarm_card, "取消闹钟", 5, 435, 39, 125, 54);
-    stop_alarm = Button(panel, "我知道了，停止提醒", kAcknowledgeRinging, 20, 490, 580, 55, kRed, 0xFFFFFF);
+    stop_alarm = Button(panel, "我知道了，停止提醒", kAcknowledgeRinging, 20, 570, 580, 55, kRed, 0xFFFFFF);
     lv_obj_add_flag(stop_alarm, LV_OBJ_FLAG_HIDDEN);
     Claw4PreviewRegister(PreviewPage::Timer, panel);
     lvgl_port_unlock();

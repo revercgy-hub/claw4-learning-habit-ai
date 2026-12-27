@@ -1,7 +1,7 @@
 """Claw4 Family Backend -> Learning Accelerator v1 device adapter.
 
 Reuses existing Claw4 device challenge/auth JWTs (and device->child ownership)
-while keeping Learning Accelerator's fixed `CLAW4_TOKEN` server-side.
+while keeping Learning Accelerator's device credential server-side.
 
 Security & privacy invariants:
   * Disabled by default when `CLAW4_ACCELERATOR_BASE_URL`,
@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from typing import Callable, Optional
 from urllib.parse import urlencode, urlparse
 
 import httpx
 
-ALLOWED_GET_ACTIONS = frozenset({"today", "cards", "questions"})
+ALLOWED_GET_ACTIONS = frozenset({"today", "cards", "questions", "students"})
 ALLOWED_POST_ACTIONS = frozenset({"cards/review", "answers", "checkin"})
 MAX_POST_BYTES = 2048
 
@@ -33,6 +34,7 @@ class AcceleratorProxyConfig:
     bound_family_child_id: str
     verify_tls: bool | str = True
     timeout_seconds: float = 5.0
+    students: tuple[str, ...] = ()
 
 
 def load_proxy_config_from_env() -> Optional[AcceleratorProxyConfig]:
@@ -44,11 +46,16 @@ def load_proxy_config_from_env() -> Optional[AcceleratorProxyConfig]:
         return None
     validate_upstream_base_url(base_url)
     verify: bool | str = ca_file if ca_file else True
+    scope = os.environ.get("CLAW4_ACCELERATOR_STUDENTS")
+    students = tuple(s.strip() for s in scope.split(",")) if scope is not None else ()
+    if any(not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", s) for s in students):
+        raise ValueError("Invalid student mapping")
     return AcceleratorProxyConfig(
         base_url=base_url.rstrip("/"),
         token=token,
         bound_family_child_id=bound_child,
         verify_tls=verify,
+        students=students,
     )
 
 
@@ -74,6 +81,7 @@ def forward_accelerator_request(
     method: str,
     action: str,
     subject: Optional[str] = None,
+    student: Optional[str] = None,
     raw_body: bytes = b"",
     transport: Optional[httpx.BaseTransport] = None,
     config_loader: Callable[[], Optional[AcceleratorProxyConfig]] = load_proxy_config_from_env,
@@ -93,8 +101,19 @@ def forward_accelerator_request(
         return 404, {"error": "接口或方法不支持"}
 
     url = f"{active_cfg.base_url.rstrip('/')}/api/device/{action}"
-    if not is_post and subject:
-        url = f"{url}?{urlencode({'subject': subject})}"
+    # The device must first own the configured family child. A second,
+    # explicit allowlist maps that binding to authorized Accelerator students.
+    scope = active_cfg.students
+    if (student is not None and student not in scope) or (action == "students" and not scope):
+        return 403, {"error": "未授权的学习档案"}
+    selected = student if student is not None else (scope[0] if scope else None)
+    params = {}
+    if not is_post and subject and action != "students":
+        params["subject"] = subject
+    if selected and action != "students":
+        params["student"] = selected
+    if params:
+        url += "?" + urlencode(params)
 
     headers = {
         "Authorization": f"Bearer {active_cfg.token}",
@@ -110,6 +129,8 @@ def forward_accelerator_request(
             return 400, {"error": "无效 JSON"}
         if not isinstance(parsed_body, dict):
             return 400, {"error": "无效操作"}
+        if selected and parsed_body.get("student") != selected:
+            return 409, {"error": "学生已切换，请刷新进度"}
         headers["Content-Type"] = "application/json"
         content = raw_body
 
@@ -126,7 +147,7 @@ def forward_accelerator_request(
                 headers=headers,
                 content=content,
             )
-    except httpx.HTTPError:
+    except (httpx.HTTPError, OSError):
         return 502, {"error": "学习加速器连接中断，请刷新确认结果"}
 
     if 300 <= resp.status_code < 400:
@@ -140,4 +161,33 @@ def forward_accelerator_request(
     if not isinstance(payload, dict):
         return 502, {"error": "学习加速器响应结构异常"}
 
+    if resp.status_code == 200 and action == "students":
+        roster = payload.get("students")
+        if not isinstance(roster, list):
+            return 502, {"error": "学生名单格式异常"}
+        visible = [{k: item.get(k) for k in ("student", "name", "grade")}
+                   for item in roster if isinstance(item, dict) and item.get("student") in scope]
+        if not visible:
+            return 403, {"error": "无可用的授权学生"}
+        default = scope[0] if any(item["student"] == scope[0] for item in visible) else None
+        payload = {"students": visible, "defaultStudent": default}
+    elif resp.status_code == 200 and selected and payload.get("student") != selected:
+        return 502, {"error": "学习档案不匹配"}
     return resp.status_code, payload
+
+
+def validation_profile(cfg: AcceleratorProxyConfig, demo: str | None):
+    """Only the isolated validation gateway may route to synthetic siblings."""
+    if not (os.getenv("CLAW4_VALIDATION_ACCELERATOR") == "1" and
+            os.getenv("CLAW4_SYNTHETIC_ROSTER") == "1" and
+            cfg.base_url == "http://127.0.0.1:3104"):
+        if demo is not None:
+            raise ValueError("synthetic roster disabled")
+        return cfg, 0
+    if cfg.students:
+        raise ValueError("cannot mix family and synthetic rosters")
+    key = "9" if demo is None else demo
+    ports = {"7": 3105, "8": 3106, "9": 3104}
+    if key not in ports:
+        raise ValueError("unknown synthetic profile")
+    return replace(cfg, base_url=f"http://127.0.0.1:{ports[key]}"), int(key)
