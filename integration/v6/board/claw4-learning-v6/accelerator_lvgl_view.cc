@@ -92,6 +92,7 @@ lv_obj_t* MakeLabel(lv_obj_t* parent, const char* text, int x, int y,
 struct ActionBinding {
   CallbackSlot* slot;
   AcceleratorUiAction action;
+  AcceleratorLvglWidgets* question_view = nullptr;
 };
 
 lv_obj_t* MakeBtn(lv_obj_t* parent, const char* text, int x, int y, int w,
@@ -509,13 +510,19 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
     w.q_opt_btns[i] = btn;
     w.q_opt_labels[i] = lbl;
 
-    auto* binding = new ActionBinding{slot, opt_actions[i]};
+    auto* binding = new ActionBinding{slot, opt_actions[i], &w};
     lv_obj_add_event_cb(
         btn,
         [](lv_event_t* e) {
           const auto* b =
               static_cast<ActionBinding*>(lv_event_get_user_data(e));
           if (b && b->slot && b->slot->callbacks.on_action) {
+            // Click delivery already owns the LVGL lock. Paint before queuing
+            // the model action, without a second lock or a full page redraw.
+            auto* target = static_cast<lv_obj_t*>(lv_event_get_target(e));
+            if (lv_obj_has_state(target, LV_STATE_DISABLED)) return;
+            PaintQuestionChoice(*b->question_view,
+                static_cast<int>(b->action) - static_cast<int>(AcceleratorUiAction::Option0));
             b->slot->callbacks.on_action(b->action);
           }
         },

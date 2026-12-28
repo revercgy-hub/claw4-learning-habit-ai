@@ -546,11 +546,9 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
     case Act::Option2:
     case Act::Option3: {
       const int choice = static_cast<int>(act) - static_cast<int>(Act::Option0);
-      if (r.accel.chooseOption(choice) && lvgl_port_lock(50)) {
-        v6::PaintQuestionChoice(accel_widgets, choice);
-        lvgl_port_unlock();
-        return;
-      }
+      // Accepted selections have already been painted by the click callback.
+      // Reconcile a stale click with authoritative session state on rejection.
+      if (r.accel.chooseOption(choice)) return;
       break;
     }
     case Act::SubmitOrNextQuestion:

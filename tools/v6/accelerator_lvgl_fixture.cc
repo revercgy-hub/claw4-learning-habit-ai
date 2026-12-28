@@ -474,7 +474,7 @@ int main(int argc, char** argv) {
           case Act::SwitchToFocusTasks:
             break;
         }
-        do_render();
+        if (act < Act::Option0 || act > Act::Option3) do_render();
       }},
       StyleChineseFont);
   const auto t_build1 = std::chrono::steady_clock::now();
@@ -831,6 +831,10 @@ int main(int argc, char** argv) {
     assert(lv_obj_get_height(widgets.q_opt_btns[i]) >= 64);
     ClickButton(widgets.q_opt_btns[i]);
     assert(session.selectedChoice() == i);
+    assert(!lv_obj_has_state(widgets.q_submit_btn, LV_STATE_DISABLED));
+    for (int j = 0; j < 4; ++j)
+      assert(lv_color_eq(lv_obj_get_style_bg_color(widgets.q_opt_btns[j], LV_PART_MAIN),
+                         lv_color_hex(i == j ? 0xFFDFAB : 0xF3F9F7)));
   }
   assert(lv_obj_get_y(widgets.q_opt_btns[0]) == lv_obj_get_y(widgets.q_opt_btns[1]));
   assert(lv_obj_get_y(widgets.q_opt_btns[2]) == lv_obj_get_y(widgets.q_opt_btns[3]));
