@@ -32,6 +32,7 @@ enum class ScreenMode : uint8_t {
   Cards,
   Questions,
   Checkin,
+  Month,
 };
 
 enum class AsyncOpKind : uint8_t {
@@ -109,6 +110,7 @@ class AcceleratorSession {
   std::optional<AsyncRequestSpec> openCards(const std::string& subject = "");
   std::optional<AsyncRequestSpec> openQuestions(const std::string& subject = "");
   std::optional<AsyncRequestSpec> openCheckin();
+  void openMonth();
   std::optional<AsyncRequestSpec> refreshCurrent();
   // Periodic 30s background poll (only allowed on Today or Checkin when idle,
   // no dialog open, no uncertain write, and never overwrites active card/question version).

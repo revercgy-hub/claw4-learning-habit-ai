@@ -252,7 +252,10 @@ void Worker::Run() {
       accel_req.swap(accel_mailbox);
     }
     if (accel_req && accel_done) {
+      const auto started = esp_timer_get_time();
       auto accel_res = execute_accel(*accel_req);
+      ESP_LOGI("claw4_today", "ACCEL_REQUEST op=%d elapsed_ms=%lld", int(accel_req->kind),
+               static_cast<long long>((esp_timer_get_time()-started)/1000));
       if (accel_res->outcome.ok() && accel_res->write_res && accel_res->write_res->next)
         ESP_LOGI("claw4_today", "ACCEL_NEXT_RECEIVED");
       ESP_LOGI("claw4_today", "ACCEL_DONE status=%d stack_free_min=%u",

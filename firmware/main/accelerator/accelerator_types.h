@@ -97,6 +97,7 @@ struct SummarySnapshot {
   int earned = 0;
   bool checked_today = false;
   int streak = 0;
+  std::string month_days;  // Server calendar for today, one 0/1 per day; empty on older servers.
   int task_count = 5;
   int completed_core_count = 0;
 

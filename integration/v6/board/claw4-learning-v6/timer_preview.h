@@ -5,6 +5,7 @@
 
 void Claw4TimerPreviewSetupUI(lv_obj_t* parent);
 void Claw4TimerPreviewStart();
+bool Claw4IdleClockTime(int64_t& epoch_ms);
 // Call only after the fixed LAN OTA response has validated server_time.
 void Claw4TimerPreviewAcceptTime(int64_t epoch_ms);
 #ifdef CLAW4_LEARNING_PREVIEW

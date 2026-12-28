@@ -2,6 +2,8 @@
 
 #include <lvgl.h>
 #include <cstdint>
+#include <cstdio>
+#include <ctime>
 #include <initializer_list>
 
 // Resolution-independent LVGL artwork. Each illustration is one non-interactive
@@ -167,4 +169,120 @@ inline lv_obj_t* shortcut(lv_obj_t* parent, int x, Icon id, const char* title,
     if (title_label) *title_label = label;
     return btn;
 }
+// Home-only clock. Draw at native panel resolution without enlarging a bitmap font.
+struct IdleClock {
+    lv_obj_t *root = nullptr, *date = nullptr, *tip = nullptr, *battery = nullptr;
+    int hour = -1, minute = -1, day = -1, pct = -2;
+    bool night = false;
+
+    void build(lv_obj_t* parent, void (*style)(lv_obj_t*, int)) {
+        root = lv_obj_create(parent);
+        lv_obj_remove_style_all(root);
+        lv_obj_set_size(root, 720, 720);
+        lv_obj_add_flag(root, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(root, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(root, [](lv_event_t* event) {
+            auto* self = static_cast<IdleClock*>(lv_event_get_user_data(event));
+            lv_area_t bounds;
+            lv_obj_get_coords(self->root, &bounds);
+            self->draw({lv_event_get_layer(event), bounds.x1, bounds.y1, 720, 720});
+        }, LV_EVENT_DRAW_MAIN, this);
+        lv_obj_add_event_cb(root, [](lv_event_t* e) {
+            auto* obj = static_cast<lv_obj_t*>(lv_event_get_target(e));
+            lv_display_trigger_activity(lv_obj_get_display(obj));
+            lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+        }, LV_EVENT_CLICKED, nullptr);
+        auto label = [&](int x, int y, int width, int size) {
+            auto* l = lv_label_create(root);
+            lv_obj_set_pos(l, x, y);
+            lv_obj_set_width(l, width);
+            lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+            style(l, size);
+            return l;
+        };
+        date = label(152, 51, 416, 384);
+        battery = label(593, 59, 82, 256);
+        tip = label(140, 643, 440, 256);
+        lv_obj_set_style_text_color(tip, lv_color_hex(snow), 0);
+        lv_label_set_text(tip, "轻触屏幕，返回首页");
+    }
+
+    void update(const std::tm& local, int level) {
+        if (pct != level) {
+            pct = level;
+            char value[12] = "--%";
+            if (pct >= 0) std::snprintf(value, sizeof(value), "%d%%", pct);
+            lv_label_set_text(battery, value);
+        }
+        if (local.tm_hour == hour && local.tm_min == minute && local.tm_mday == day) return;
+        hour = local.tm_hour; minute = local.tm_min; day = local.tm_mday;
+        night = hour >= 18 || hour < 6;
+        const char* weekday[] = {"日","一","二","三","四","五","六"};
+        char text[64];
+        std::snprintf(text, sizeof(text), "%d月%d日   星期%s", local.tm_mon+1, day, weekday[local.tm_wday]);
+        lv_label_set_text(date, text);
+        for (auto* label : {date,battery})
+            lv_obj_set_style_text_color(label, lv_color_hex(night ? snow : ink), 0);
+        lv_obj_invalidate(root);
+    }
+
+    static void digit(const Brush& b, int x, int n, uint32_t color) {
+        // Rounded strokes, with an open gap between each segment.
+        constexpr unsigned masks[] = {63,6,91,79,102,109,125,7,127,111};
+        const unsigned mask = masks[n];
+        if (n == 1) {
+            b.line(x+29,195,x+56,171,21,color);
+            b.line(x+56,171,x+56,313,22,color);
+            b.line(x+25,313,x+83,313,21,color);
+            return;
+        }
+        for (int i=0;i<3;++i)
+            if (mask & (i == 0 ? 1 : i == 1 ? 64 : 8))
+                b.line(x+24,171+i*71,x+80,171+i*71,21,color);
+        for (int i=0;i<2;++i) {
+            if (mask & (2<<i)) b.line(x+98,188+i*71,x+98,225+i*71,21,color);
+            if (mask & (32>>i)) b.line(x+6,188+i*71,x+6,225+i*71,21,color);
+        }
+    }
+
+    void draw(const Brush& b) const {
+        if (hour < 0) return;
+        const auto sky = night ? 0x16364B : 0xDDF6EF;
+        b.box(0,0,720,720,0,sky);
+        if (night) {
+            b.box(57,38,61,61,31,0xFFDC84);
+            b.box(76,27,53,53,27,sky);
+            b.spark(120,55,6);
+        } else {
+            b.box(62,47,48,48,24,gold);
+            for (int i : {-1,1}) {
+                b.line(86+32*i,71,86+40*i,71,5,gold);
+                b.line(86,71+32*i,86,71+40*i,5,gold);
+            }
+        }
+        b.box(41,132,292,236,40,night ? 0x0D2637 : 0xB6E2D8);
+        b.box(387,132,292,236,40,night ? 0x0D2637 : 0xB6E2D8);
+        b.box(41,124,292,236,40,snow);
+        b.box(387,124,292,236,40,night ? 0xBDF2E1 : 0x106E65);
+        digit(b,70,hour/10,ink); digit(b,199,hour%10,ink);
+        digit(b,416,minute/10,night ? teal : snow); digit(b,545,minute%10,night ? teal : snow);
+        for (int y : {206,260}) b.box(350,y,20,20,10,gold);
+        // Two overlapping hills and a little reader at the horizon.
+        b.box(-220,448,780,650,320,night ? 0x195B66 : 0x9CDCCB);
+        b.box(299,427,700,680,332,night ? 0x21787B : 0x6BC1B1);
+        b.box(-160,548,1040,440,220,night ? 0x0C5259 : 0x08756A);
+        b.spark(91,414,12); b.spark(593,450,13); b.spark(663,398,6);
+        for (int x : {124,191,524,627}) {
+            int y=501+(x%67);
+            b.line(x,y,x,y+48,5,0x08574F);
+            b.line(x,y+32,x-14,y+21,9,0x9EF0CB);
+            b.line(x,y+27,x+12,y+17,9,0x9EF0CB);
+            b.box(x-10,y-9,20,20,10,x%2 ? gold : 0xFFACA3);
+        }
+        Brush{b.layer,b.x+222,b.y+383,276,256}.robot(true,false);
+        b.box(227,631,266,55,28,night ? 0x123D4F : 0x08574F);
+    }
+};
 }  // namespace study_art

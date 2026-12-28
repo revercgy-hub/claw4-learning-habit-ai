@@ -455,6 +455,15 @@ void Claw4TimerPreviewSetupUI(lv_obj_t* parent) {
     lvgl_port_unlock();
     ESP_LOGI("Claw4Timer", "PREVIEW_UI_READY");
 }
+bool Claw4IdleClockTime(int64_t& epoch_ms) {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    if (running || focus_ringing || ringer.active()) return false;
+    const auto status = authority.status();
+    if (!status.calendar_allowed || !status.epoch_ms) return false;
+    epoch_ms = *status.epoch_ms;
+    return true;
+}
+
 bool Claw4TimerPreviewIsRinging() { return ringing.load(); }
 void Claw4TimerPreviewStart() {
     { std::lock_guard<std::mutex> lock(state_mutex); storage_ok = reminders.load(); alarm_due = AlarmDue(); }

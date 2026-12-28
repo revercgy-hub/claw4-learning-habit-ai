@@ -513,6 +513,7 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
     case Act::OpenQuestions:
       spec = r.accel.openQuestions(r.accel.subjectFilter());
       break;
+    case Act::OpenMonth: r.accel.openMonth(); break;
     case Act::OpenCheckin:
       spec = r.accel.openCheckin();
       break;
@@ -541,17 +542,17 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
       spec = r.accel.rateCard(accelerator::CardRating::Easy);
       break;
     case Act::Option0:
-      r.accel.chooseOption(0);
-      break;
     case Act::Option1:
-      r.accel.chooseOption(1);
-      break;
     case Act::Option2:
-      r.accel.chooseOption(2);
+    case Act::Option3: {
+      const int choice = static_cast<int>(act) - static_cast<int>(Act::Option0);
+      if (r.accel.chooseOption(choice) && lvgl_port_lock(50)) {
+        v6::PaintQuestionChoice(accel_widgets, choice);
+        lvgl_port_unlock();
+        return;
+      }
       break;
-    case Act::Option3:
-      r.accel.chooseOption(3);
-      break;
+    }
     case Act::SubmitOrNextQuestion:
       spec = r.accel.submitOrNextQuestion();
       break;
@@ -665,7 +666,17 @@ void Claw4LearningPreviewSetup(lv_obj_t* parent) {
         if (act == v6::AcceleratorUiAction::CloseLearningPanel) {
           Claw4PreviewClose(PreviewPage::Learning);
         }
-        Application::GetInstance().Schedule([act] { HandleAcceleratorAction(act); });
+        const auto clicked = esp_timer_get_time();
+        Application::GetInstance().Schedule([act, clicked] {
+          const auto start = esp_timer_get_time();
+          HandleAcceleratorAction(act);
+          using A = v6::AcceleratorUiAction;
+          if (act >= A::Option0 && act <= A::SubmitOrNextQuestion)
+            ESP_LOGI(kTag, "QUIZ_UI action=%s queue_us=%lld handler_us=%lld",
+                     act == A::SubmitOrNextQuestion ? "submit_or_next" : "select",
+                     static_cast<long long>(start-clicked),
+                     static_cast<long long>(esp_timer_get_time()-start));
+        });
       }},
       [](lv_obj_t* lbl, int scale) { Claw4UiSetTextSize(lbl, scale); });
 

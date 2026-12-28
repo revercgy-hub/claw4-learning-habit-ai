@@ -208,6 +208,10 @@ std::optional<AsyncRequestSpec> AcceleratorSession::selectDemo(int grade) {
 }
 
 std::optional<AsyncRequestSpec> AcceleratorSession::goBack() {
+  if (mode_ == ScreenMode::Month && !alarm_active_) {
+    mode_ = ScreenMode::Today;
+    return std::nullopt;
+  }
   const bool tasks = from_checkin_ && (mode_ == ScreenMode::Questions || mode_ == ScreenMode::Cards);
   auto request = openToday();
   if (tasks && request) mode_ = ScreenMode::Checkin;
@@ -281,6 +285,12 @@ std::optional<AsyncRequestSpec> AcceleratorSession::openQuestions(
   card_flipped_ = false;
   item_version_ = {};
   return IssueRequest(AsyncOpKind::FetchQuestion);
+}
+
+void AcceleratorSession::openMonth() {
+  if (mode_ == ScreenMode::Today && !busy_ && !alarm_active_ && !choosing_student_ &&
+      !require_selection_ && summary_ && error_kind_ == ErrorKind::None)
+    mode_ = ScreenMode::Month;
 }
 
 std::optional<AsyncRequestSpec> AcceleratorSession::openCheckin() {

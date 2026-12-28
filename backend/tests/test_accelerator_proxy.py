@@ -401,6 +401,11 @@ def test_managed_family_roundtrip(monkeypatch, isolated_family_server):
             return receipt
 
         quiz = device.get(prefix + "questions?student=" + second).raise_for_status().json()
+        from calendar import monthrange
+        from datetime import date
+        today_date = date.fromisoformat(quiz["today"])
+        assert len(quiz["monthDays"]) == monthrange(today_date.year, today_date.month)[1]
+        assert set(quiz["monthDays"]) <= {"0", "1"}
         question = quiz["question"]
         assert "correctOptionIndex" not in question
         # Only the isolated fixture uses the answer key to force a mistake.

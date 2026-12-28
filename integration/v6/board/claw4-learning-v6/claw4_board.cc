@@ -39,6 +39,9 @@ bool Claw4TimerPreviewIsRinging();
 #include <sdmmc_cmd.h>
 #include <cstring>
 #include <mutex>
+#include <atomic>
+
+static std::atomic<int> battery_percent{-1};
 #include <sys/errno.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -49,6 +52,7 @@ bool Claw4TimerPreviewIsRinging();
 // The generic MipiLcdDisplay defaults to RGB565 partial transfers.
 class Claw4Display final : public LcdDisplay {
 #ifdef CONFIG_CLAW4_TIMER_PREVIEW
+    lv_obj_t* percent_label_ = nullptr;
     bool preview_setup_ = false;
     lv_obj_t* speaker_label_ = nullptr;
     lv_obj_t* chat_button_ = nullptr;
@@ -95,6 +99,28 @@ class Claw4Display final : public LcdDisplay {
     lv_obj_t *network_ = nullptr, *wifi_info_ = nullptr, *wifi_confirm_ = nullptr;
     int dim_minutes_ = 0, restore_level_ = 65;
     bool dimmed_ = false;
+
+    study_art::IdleClock idle_clock_;
+    uint32_t last_busy_ = 0;
+    void UpdateIdleClock() {
+        const bool visible = !lv_obj_has_flag(idle_clock_.root, LV_OBJ_FLAG_HIDDEN);
+        const bool idle = Application::GetInstance().GetDeviceState() == kDeviceStateIdle &&
+            lv_obj_has_flag(controls_, LV_OBJ_FLAG_HIDDEN) &&
+            lv_obj_has_flag(Claw4PreviewPanelHost(), LV_OBJ_FLAG_HIDDEN);
+        int64_t epoch_ms = 0;
+        if (!idle || !Claw4IdleClockTime(epoch_ms)) {
+            last_busy_ = lv_tick_get();
+            if (visible) lv_obj_add_flag(idle_clock_.root, LV_OBJ_FLAG_HIDDEN);
+            return;
+        }
+        if (!visible && (lv_tick_elaps(last_busy_) < 120000 ||
+                         lv_display_get_inactive_time(display_) < 120000)) return;
+        const time_t china = static_cast<time_t>(epoch_ms / 1000 + 8 * 3600);
+        std::tm local{};
+        if (!gmtime_r(&china, &local)) return;
+        idle_clock_.update(local, battery_percent.load());
+        if (!visible) lv_obj_remove_flag(idle_clock_.root, LV_OBJ_FLAG_HIDDEN);
+    }
 
     void UpdateDim() {
         const bool dim = dim_minutes_ && !Claw4TimerPreviewIsRinging() &&
@@ -232,9 +258,14 @@ class Claw4Display final : public LcdDisplay {
         }, LV_EVENT_CLICKED, this);
         lv_obj_add_flag(network_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(controls_, LV_OBJ_FLAG_HIDDEN);
+        idle_clock_.build(lv_display_get_layer_top(display_), Claw4UiSetTextSize);
+        last_busy_ = lv_tick_get();
+        // Keep alarm and learning overlays above the clock at all times.
         lv_obj_move_foreground(Claw4PreviewPanelHost());
         lv_timer_create([](lv_timer_t* timer) {
-            static_cast<Claw4Display*>(lv_timer_get_user_data(timer))->UpdateDim();
+            auto* self = static_cast<Claw4Display*>(lv_timer_get_user_data(timer));
+            self->UpdateIdleClock();
+            self->UpdateDim();
         }, 500, this);
     }
 
@@ -252,6 +283,12 @@ class Claw4Display final : public LcdDisplay {
             lv_obj_set_style_text_color(icon, lv_color_hex(0x234355), LV_PART_MAIN);
             lv_obj_set_style_text_font(icon, Claw4UiIconFont(), LV_PART_MAIN);
         }
+        if (!percent_label_) {
+            percent_label_ = lv_label_create(lv_obj_get_parent(battery_label_));
+            lv_label_set_text(percent_label_, "--%");
+        }
+        Claw4UiSetTextSize(percent_label_, 256);
+        lv_obj_set_style_text_color(percent_label_, lv_color_hex(0x075F57), 0);
         ChatColor(status_bar_, 0xFFFDF8);
         lv_obj_set_size(status_bar_, 380, 54);
         lv_obj_set_style_radius(status_bar_, 30, LV_PART_MAIN);
@@ -336,6 +373,15 @@ public:
     }
     void UpdateStatusBar(bool update_all = false) override {
         LcdDisplay::UpdateStatusBar(update_all);
+        if (percent_label_ && lvgl_port_lock(50)) {
+            const int pct = battery_percent.load();
+            char text[12] = "--%";
+            if (pct >= 0) snprintf(text, sizeof(text), "%d%%", pct);
+            if (strcmp(text, lv_label_get_text(percent_label_))) lv_label_set_text(percent_label_, text);
+            if (pct < 0) lv_obj_add_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_remove_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
+            lvgl_port_unlock();
+        }
         UpdateChatButton();
     }
     void SetTheme(Theme* theme) override {
@@ -395,6 +441,10 @@ class Claw4Board final : public WifiBoard {
     i2c_master_bus_handle_t bus_ = nullptr;
     i2c_master_dev_handle_t expander_ = nullptr;
     std::mutex expander_mutex_;
+    std::mutex gauge_mutex_;
+    i2c_master_dev_handle_t gauge_ = nullptr;
+    int64_t next_sample_ = 0;
+    int current_ma_ = 0;
     Display* display_ = nullptr;
     Claw4Audio* audio_ = nullptr;
     esp_ldo_channel_handle_t dsi_power_ = nullptr;
@@ -1005,6 +1055,12 @@ class Claw4Board final : public WifiBoard {
 public:
     Claw4Board() {
         InitializeBus();
+        i2c_device_config_t gauge_config{};
+        gauge_config.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+        gauge_config.device_address = 0x55;
+        gauge_config.scl_speed_hz = 100000;
+        if (i2c_master_bus_add_device(bus_, &gauge_config, &gauge_) != ESP_OK)
+            ESP_LOGW("Claw4V6", "Battery gauge unavailable");
         InitializeAudioModule();
         InitializeDisplay();
         InitializeTouch();
@@ -1014,6 +1070,34 @@ public:
 #endif
     }
     void RequestSdCardDiagnostic() { LaunchSdCardDiagnostic(); }
+    // Metalio BQ27220 voltage estimate (3.3–4.2 V). No gauge writes or shutdown.
+    bool GetBatteryLevel(int& level, bool& charging, bool& discharging) override {
+        std::lock_guard<std::mutex> guard(gauge_mutex_);
+        if (!gauge_) return false;
+        const auto now = esp_timer_get_time();
+        if (now >= next_sample_) {
+            next_sample_ = now + 10000000;
+            auto read = [&](uint8_t reg, uint16_t& value) {
+                uint8_t bytes[2]{};
+                if (i2c_master_transmit_receive(gauge_, &reg, 1, bytes, 2, 30) != ESP_OK) return false;
+                value = bytes[0] | (bytes[1] << 8);
+                return true;
+            };
+            uint16_t mv = 0, ma = 0;
+            if (!read(0x08, mv) || mv < 2400 || mv > 4600) {
+                battery_percent.store(-1);
+                return false;
+            }
+            current_ma_ = read(0x0c, ma) ? static_cast<int16_t>(ma) : 0;
+            const int raw = mv <= 3300 ? 0 : mv >= 4200 ? 100 : (mv - 3300 + 4) / 9;
+            const int old = battery_percent.load();
+            battery_percent.store(old < 0 || raw == 0 || raw == 100 ? raw : (old + raw + 1) / 2);
+        }
+        level = battery_percent.load();
+        charging = current_ma_ > 5;
+        discharging = current_ma_ < -5;
+        return level >= 0;
+    }
     Display* GetDisplay() override { return display_; }
     AudioCodec* GetAudioCodec() override { return audio_; }
     Backlight* GetBacklight() override {

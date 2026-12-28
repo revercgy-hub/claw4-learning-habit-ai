@@ -1,6 +1,6 @@
 # Claw4 设备首页与学习打卡
 
-下载或检出整个 [ui 目录](ui)，打开 [index.html](ui/index.html) 可离线切换 11 个画面。点击学习打卡、学生名、闪卡、刷题或每日打卡可跳转到相关样例。各画面的合成进度相互独立，预览不会访问设备或提交数据。
+下载或检出整个 [ui 目录](ui)，打开 [index.html](ui/index.html) 可离线切换 14 个画面。点击学习打卡、学生名、闪卡、刷题或每日打卡可跳转到相关样例。各画面的合成进度相互独立，预览不会访问设备或提交数据。
 
 | [设备首页](ui/00_device.png) | [学习打卡](ui/01_family.png) |
 | --- | --- |
@@ -9,6 +9,20 @@
 | ![闪卡](ui/03_flashcard_flipped.png) | ![解析](ui/05_question_explained.png) |
 | [每日打卡](ui/06_checkin_overview.png) | [数学任务](ui/07_checkin_math_dialog.png) |
 | ![任务](ui/06_checkin_overview.png) | ![确认](ui/07_checkin_math_dialog.png) |
+
+## 月历、时钟与点选反馈
+
+| [日间屏保](ui/09_clock_day.png) | [夜间屏保](ui/10_clock_night.png) |
+| --- | --- |
+| ![日间](ui/09_clock_day.png) | ![夜间](ui/10_clock_night.png) |
+
+首页空闲两分钟，时钟可信、未计时、未响铃且未进行语音或设置操作时显示屏保。北京时间 06:00 至 17:59 显示日间主题，轻点返回。首页右上角和屏保显示 BQ27220 电压估算电量，参照 Metalio 的 3.3 至 4.2 V 范围，读取失败显示 --%。不改动关机策略。主机图片的时间和电量为示例。
+
+点击今日学习进入[本月打卡](ui/08_month.png)。[加速器改动](https://github.com/revercgy-hub/learning-accelerator/commit/4f285283d0caabbc22b2e847aebf33005645dde0)复用网页打卡日历，将当月每天的 done 标志按日期顺序编码为 monthDays。橙色边框表示今天。旧接口没有该字段时显示月记录暂不可用。
+
+点选题目时先提供按压颜色，选中后局部更新选项和提交按钮。串口 QUIZ_UI 仅记录动作类别、排队及处理微秒数，ACCEL_REQUEST 记录操作类别及请求毫秒数。计时不包含手指按下至释放、面板扫描和最终显示时间。不要据此断定触摸硬件时延。
+
+新版本主机验证包括 V6 的 279 项、加速器 C++ 单测、跨仓后端 89 项、LVGL 13 步合成操作与 10,000 轮界面测试。夹具 199 个控件，测试文本缺字 0，覆盖点击月历、返回和屏保唤醒。Next.js 构建与 [ESP32-P4 构建](M2_LA_10_CLOCK_BUILD.json)通过。
 
 ## CODE
 

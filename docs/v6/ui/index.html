@@ -21,7 +21,7 @@ figure a{position:absolute;background:transparent;padding:0}
 <section><strong>CLAW4　/　720 × 720</strong>
 <h1 aria-live="polite">学习打卡</h1>
 <nav aria-label="界面预览"></nav>
-<p>点选页面或用左右方向键切换。试试点图中的姓名、闪卡、刷题和每日打卡。</p>
+<p>点选页面或用左右方向键切换。试试点图中的今日学习、姓名、闪卡或刷题，点屏保可返回首页。</p>
 <p>LVGL 主机渲染 · 合成档案<br>设备状态和对话为示意。仅切换画面，不会提交记录。</p></section>
 <figure><img src="01_family.png" alt="学习打卡"></figure>
 </main>
@@ -31,17 +31,18 @@ const pages=[
 ["02_flashcard_front","记忆闪卡"],["03_flashcard_flipped","翻面评分"],
 ["04_question_selected","启发刷题"],["05_question_explained","答题解析"],
 ["06_checkin_overview","每日打卡"],["07_checkin_math_dialog","数学确认"],
-["00_offline","离线提示"],["01_today_home","演示档案"]];
+["00_offline","离线提示"],["01_today_home","演示档案"],
+["08_month","本月打卡"],["09_clock_day","日间屏保"],["10_clock_night","夜间屏保"]];
 const home=[524,34,160,62,0], back=[36,34,160,62,1];
 const learn=[[36,336,314,212,3],[370,336,314,212,5],[36,566,314,96,7]];
 const links=[
 [[370,96,324,208,1]],
-[[30,34,260,62,2],...learn],
+[[30,34,260,62,2],[36,108,648,210,11],...learn],
 [back,[72,210,576,92,1]],
 [back,[36,598,648,74,4]],[back],
 [back,[36,600,648,72,6]],[back],
 [back,[36,158,648,68,3],[36,236,648,68,5],[36,462,648,68,8]],
-[[99,507,528,58,7]],[],learn];
+[[99,507,528,58,7]],[],learn,[back],[],[]];
 const menu=document.querySelector("nav"),fig=document.querySelector("figure"),img=fig.querySelector("img");
 let index=1;
 function link(i){const a=document.createElement("a");a.href="#"+pages[i][0];a.title=pages[i][1];a.setAttribute("aria-label",a.title);return a}
@@ -54,7 +55,7 @@ function show(){
   Array.from(menu.children).forEach((a,i)=>a.setAttribute("aria-current",String(i===index)));
   menu.children[index].scrollIntoView({block:"nearest",inline:"nearest"});
   fig.querySelectorAll("a").forEach(a=>a.remove());
-  for(const [x,y,w,h,i] of (index?[home,...links[index]]:links[index])){
+  for(const [x,y,w,h,i] of (index>=12?[[0,0,720,720,0]]:index?[home,...links[index]]:links[index])){
     const a=link(i);Object.assign(a.style,{left:x/7.2+"%",top:y/7.2+"%",width:w/7.2+"%",height:h/7.2+"%"});fig.append(a)
   }
 }

@@ -2,6 +2,7 @@
 #include "study_art.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -260,7 +261,34 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   lv_obj_set_size(w.today_view, 648, 574);
   lv_obj_remove_flag(w.today_view, LV_OBJ_FLAG_SCROLLABLE);
 
-  w.hero_card = lv_obj_create(w.today_view);
+  w.month = lv_obj_create(w.root);
+  StyleSurface(w.month, kWhite, 26);
+  lv_obj_set_pos(w.month, 18, 78);
+  lv_obj_set_size(w.month, 648, 566);
+  lv_obj_remove_flag(w.month, LV_OBJ_FLAG_SCROLLABLE);
+  w.month_title = MakeLabel(w.month, "", 24, 18, kTealDark, style_text, 384, 370);
+  w.month_count = MakeLabel(w.month, "", 376, 27, kTealDark, style_text, 256, 248);
+  lv_obj_set_style_text_align(w.month_count, LV_TEXT_ALIGN_RIGHT, 0);
+  const char* weekdays[] = {"一","二","三","四","五","六","日"};
+  for (int i = 0; i < 7; ++i) {
+    auto* day = MakeLabel(w.month, weekdays[i], 20 + i*88, 78,
+                          i < 5 ? kMuted : study_art::sienna, style_text, 256, 80);
+    lv_obj_set_style_text_align(day, LV_TEXT_ALIGN_CENTER, 0);
+  }
+  for (int i = 0; i < 31; ++i) {
+    auto* cell = MakeLabel(w.month, std::to_string(i+1).c_str(), 0, 0, kInk, style_text, 384, 80);
+    w.month_days[i] = cell;
+    StyleSurface(cell, kPaper, 16);
+    lv_obj_set_height(cell, 56);
+    lv_obj_set_style_text_align(cell, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_pad_top(cell, 5, 0);
+    lv_obj_set_style_border_color(cell, lv_color_hex(0xEB942C), 0);
+  }
+  MakeLabel(w.month, "绿色为已打卡    橙色框为今天", 28, 509, kMuted, style_text, 256, 570);
+  SetVisible(w.month, false);
+
+  w.hero_card = MakeBtn(w.today_view, "", 0, 4, 648, 210, kTeal, kWhite,
+                         slot, AcceleratorUiAction::OpenMonth, style_text);
   StyleSurface(w.hero_card, kTeal, 24);
   lv_obj_set_pos(w.hero_card, 0, 4);
   lv_obj_set_size(w.hero_card, 648, 210);
@@ -468,6 +496,8 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   for (int i = 0; i < 4; ++i) {
     auto* btn = lv_button_create(w.q_scroll);
     StyleSurface(btn, kPaper, 14, 2, kBorder);
+    lv_obj_set_style_bg_color(btn, lv_color_hex(0xFFC675), LV_STATE_PRESSED);
+    lv_obj_set_style_border_color(btn, lv_color_hex(study_art::sienna), LV_STATE_PRESSED);
     lv_obj_set_width(btn, 596);
     lv_obj_set_height(btn, LV_SIZE_CONTENT);
     lv_obj_set_style_min_height(btn, 56, LV_PART_MAIN);
@@ -594,6 +624,18 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
                              style_text, 268);
 }
 
+void PaintQuestionChoice(AcceleratorLvglWidgets& w, int selected) {
+  // Selection changes neither the text nor the layout. Keep scroll position.
+  for (int i = 0; i < 4; ++i) {
+    auto* button = w.q_opt_btns[i];
+    const auto border = lv_color_hex(i == selected ? study_art::sienna : kBorder);
+    SetBgColor(button, i == selected ? 0xFFDFAB : kPaper);
+    if (!lv_color_eq(lv_obj_get_style_border_color(button, LV_PART_MAIN), border))
+      lv_obj_set_style_border_color(button, border, LV_PART_MAIN);
+  }
+  SetEnabled(w.q_submit_btn, true);
+}
+
 void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
                                const AcceleratorSession& session,
                                bool show_focus_switch) {
@@ -638,12 +680,15 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
                 sum.has_value() ? sum->earned : 0);
   SetText(w.coins_label, coin_buf);
 
-  // Hide all subviews first, then activate the matching one.
+  // Avoid invalidating the whole lesson every half second.
+  const bool lesson = sum && !session.choosingStudent() && session.errorKind()==ErrorKind::None &&
+                      (mode==ScreenMode::Questions || mode==ScreenMode::Cards);
   SetVisible(w.status_box, false);
+  SetVisible(w.month, false);
   SetVisible(w.today_view, false);
-  SetVisible(w.lesson_bar, false);
-  SetVisible(w.cards_view, false);
-  SetVisible(w.questions_view, false);
+  if (!lesson) SetVisible(w.lesson_bar, false);
+  if (!lesson || mode != ScreenMode::Cards || !session.currentCard()) SetVisible(w.cards_view, false);
+  if (!lesson || mode != ScreenMode::Questions || !session.currentQuestion()) SetVisible(w.questions_view, false);
   SetVisible(w.checkin_view, false);
 
   SetVisible(w.switch_student, false);
@@ -712,6 +757,40 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
     return;
   }
 
+  if (mode == ScreenMode::Month) {
+    SetVisible(w.month, true);
+    const auto& date = sum->today;
+    const auto& days = sum->month_days;
+    SetText(w.month_title, (date.substr(0,4) + "年" + date.substr(5,2) + "月打卡").c_str());
+    // Monday-first Gregorian weekday for the first day, independent of host TZ.
+    const int month = std::atoi(date.c_str()+5);
+    const int year = std::atoi(date.c_str());
+    const int today = std::atoi(date.c_str()+8);
+    const int y = year - (month < 3);
+    const int offsets[] = {0,3,2,5,0,3,5,1,4,6,2,4};
+    const int lengths[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    const bool leap = year%4==0 && (year%100!=0 || year%400==0);
+    const int m = std::clamp(month,1,12)-1;
+    const int first = (y+y/4-y/100+y/400+offsets[m]+7)%7;
+    const bool valid = year>=2000 && month==m+1 &&
+        int(days.size())==lengths[m]+(leap && m==1) && today>=1 && today<=int(days.size());
+    SetText(w.month_count, valid ?
+        ("已打卡 " + std::to_string(std::count(days.begin(),days.end(),'1')) + " 天").c_str() :
+        "月记录暂不可用");
+    for (int i=0;i<31;++i) {
+      auto* cell=w.month_days[i];
+      SetVisible(cell, valid && i<int(days.size()));
+      if (!valid || i>=int(days.size())) continue;
+      const int pos=first+i;
+      lv_obj_set_pos(cell,20+88*(pos%7),118+62*(pos/7));
+      SetBgColor(cell, days[i]=='1' ? kTeal : kPaper);
+      lv_obj_set_style_text_color(cell,lv_color_hex(days[i]=='1' ? kWhite :
+          i+1>today ? kMuted : kInk),0);
+      lv_obj_set_style_border_width(cell, i+1==today ? 3 : 0,0);
+    }
+    return;
+  }
+
   // 2. Today overview
   if (mode == ScreenMode::Today) {
     SetVisible(w.today_view, true);
@@ -724,7 +803,7 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
     SetVisible(w.title_label, session.students().empty());
     SetEnabled(w.switch_student, !session.offline() && !busy && !session.writeUncertain());
     const bool demo = sum->demo_grade != 0;
-    if (demo) date_disp += "    ·    选择学生";
+    date_disp += demo ? "    ·    选择学生" : "    ·    本月打卡  >";
     lv_obj_set_y(w.hero_date, demo ? 8 : 20);
     lv_obj_set_y(w.hero_heading, demo ? 39 : 59);
     lv_obj_set_y(w.hero_sub, demo ? 84 : 113);
@@ -968,7 +1047,7 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
     std::string meta = FormatGradeSemesterLabel(q->grade, q->course.term) +
                        " · " + q->subject + " · " + q->course.edition + "\n" +
                        q->course.unit + " · " + q->course.name;
-    SetVisible(w.q_meta, true);
+    if (q->formula_unsupported) SetVisible(w.q_meta, true);
     SetText(w.q_meta, meta.c_str());
 
     if (q->formula_unsupported) {
@@ -1067,7 +1146,7 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
                       columns ? half[i / 2] : full[i]);
     }
 
-    SetText(w.q_submit_label, session.offline() ? "联网核对后再提交" :
+    SetText(w.q_submit_label, busy ? "正在提交..." : session.offline() ? "联网核对后再提交" :
             (res.has_value() ? "下一题  >" : "提交答案"));
     SetEnabled(w.q_submit_btn,
                !busy && (res.has_value() || chosen.has_value()));

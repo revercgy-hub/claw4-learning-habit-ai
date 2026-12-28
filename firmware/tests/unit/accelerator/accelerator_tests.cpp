@@ -89,6 +89,17 @@ void TestCodecBoundariesAndOptions() {
   CHECK(s.semester_key == "7-1");
   CHECK(s.today == "2026-12-26");
   CHECK(s.revision == 12);
+  CHECK(s.month_days.empty());
+  auto withCalendar = [](std::string days) {
+    std::string json = fixtures::kTodaySummaryV1;
+    json.insert(json.find('{') + 1, R"("monthDays":")" + days + R"(",)");
+    return json;
+  };
+  SummarySnapshot monthly;
+  CHECK(DecodeSummaryResponse(withCalendar(std::string(31, '1')), monthly));
+  CHECK(monthly.month_days == std::string(31, '1'));
+  CHECK(!DecodeSummaryResponse(withCalendar(std::string(27, '1')), monthly));
+  CHECK(!DecodeSummaryResponse(withCalendar(std::string(31, 'x')), monthly));
   CHECK(s.goals.questions == 20 && s.goals.cards == 15);
   CHECK(s.offline.size() == 3);
   CHECK(s.task_count == 5 && s.completed_core_count == 0);

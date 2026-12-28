@@ -339,7 +339,20 @@ int main(int argc, char** argv) {
   study_art::shortcut(home, 370, Icon::Settings, "设置", StyleChineseFont, nullptr);
   home_text("小智", 52, 574);
   home_text("今天想学什么？", 278, 622);
+  home_text("83%", 624, 28);
   SaveRawRgb(out_dir, "00_device");
+  study_art::IdleClock clock;
+  clock.build(home, StyleChineseFont);
+  std::tm t{};
+  t.tm_mon=11; t.tm_mday=28; t.tm_wday=1; t.tm_hour=8; t.tm_min=5;
+  clock.update(t,83);
+  lv_obj_remove_flag(clock.root, LV_OBJ_FLAG_HIDDEN);
+  SaveRawRgb(out_dir,"09_clock_day");
+  t.tm_hour=19; t.tm_min=28;
+  clock.update(t,72);
+  SaveRawRgb(out_dir,"10_clock_night");
+  ClickButton(clock.root);
+  assert(lv_obj_has_flag(clock.root, LV_OBJ_FLAG_HIDDEN));
   lv_obj_delete(home);
 
   AcceleratorSession session;
@@ -392,6 +405,7 @@ int main(int argc, char** argv) {
           case Act::OpenQuestions:
             pending_req = session.openQuestions(session.subjectFilter());
             break;
+          case Act::OpenMonth: session.openMonth(); break;
           case Act::OpenCheckin:
             pending_req = session.openCheckin();
             break;
@@ -643,6 +657,7 @@ int main(int argc, char** argv) {
     assert(DecodeSummaryResponse(fixtures::kTodaySummaryV1, family));
     family.family_roster = true;
     family.name = "小七";
+    family.month_days = "1110011011100111110001101000000";
     family.counts.cards = 6;
     family.counts.questions = 12;
     family.completed_core_count = 1;
@@ -655,6 +670,14 @@ int main(int argc, char** argv) {
     do_render();
     assert(!lv_obj_has_flag(widgets.switch_student, LV_OBJ_FLAG_HIDDEN));
     SaveRawRgb(out_dir, "01_family");
+    ClickButton(widgets.hero_card);
+    do_render();
+    assert(session.mode() == ScreenMode::Month && lv_obj_is_visible(widgets.month));
+    AssertInside720(widgets.month_days[30]);
+    SaveRawRgb(out_dir, "08_month");
+    ClickButton(widgets.nav_btn);
+    do_render();
+    assert(session.mode() == ScreenMode::Today && !lv_obj_is_visible(widgets.month));
     ClickButton(widgets.switch_student);
     do_render();
     assert(session.choosingStudent());

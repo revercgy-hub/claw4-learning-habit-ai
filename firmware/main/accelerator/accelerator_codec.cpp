@@ -309,6 +309,9 @@ bool ParseCourse(const JsonVal& obj, CourseLocation& out) {
 
 bool ParseSummaryRoot(const JsonVal& root, SummarySnapshot& out) {
   SummarySnapshot s;
+  if (Field(root, "monthDays") &&
+      (!StrField(root, "monthDays", s.month_days, false, 31) ||
+       s.month_days.size() < 28 || s.month_days.find_first_not_of("01") != std::string::npos)) return false;
   if (Field(root, "demoGrade") && !IntField(root, "demoGrade", s.demo_grade, 7, 9)) return false;
   if (Field(root, "familyRoster") &&
       (!BoolField(root, "familyRoster", s.family_roster) || s.demo_grade)) return false;

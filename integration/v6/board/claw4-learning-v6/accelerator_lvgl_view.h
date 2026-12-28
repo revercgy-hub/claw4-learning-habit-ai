@@ -21,7 +21,7 @@ enum class AcceleratorUiAction : uint8_t {
   OpenReview, NextReview,
   OpenCards,
   OpenQuestions,
-  OpenCheckin,
+  OpenCheckin, OpenMonth,
   SubjectAll,
   SubjectPrev,
   SubjectNext,
@@ -82,6 +82,10 @@ struct AcceleratorLvglWidgets {
 
   // 1) Today overview view
   lv_obj_t* today_view = nullptr;
+  lv_obj_t* month = nullptr;
+  lv_obj_t* month_title = nullptr;
+  lv_obj_t* month_count = nullptr;
+  lv_obj_t* month_days[31]{};
   lv_obj_t* hero_card = nullptr;
   lv_obj_t* hero_date = nullptr;
   lv_obj_t* hero_heading = nullptr;
@@ -171,6 +175,7 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
                               TextStylerFn style_text);
 
 // Must be called while holding the LVGL lock.
+void PaintQuestionChoice(AcceleratorLvglWidgets& w, int selected);
 void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
                                const accelerator::AcceleratorSession& session,
                                bool show_focus_switch = true);
