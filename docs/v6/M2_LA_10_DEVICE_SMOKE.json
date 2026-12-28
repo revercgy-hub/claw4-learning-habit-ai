@@ -1,0 +1,35 @@
+{
+  "code": "b94d038",
+  "date": "2026-12-28",
+  "target": "ESP32-P4",
+  "previous_app_sha256": "7b6d86f672d9952818c6ac71c43f7e4314e312a5e40d28c882a40ace938d7dfe",
+  "verified_readback": {
+    "sha256": "28066f1278e34171dbe06a9f564642546f766ea86acf6cd6dc8de8681afb7cd6",
+    "size": 7779392,
+    "offset": "0x200000",
+    "protected_matches": 7
+  },
+  "method": "on-device LVGL event injection, isolated synthetic family",
+  "runs": [
+    {
+      "sha256": "18bbc9cc72438743ad7445696e0c3b2fd05167a1068f99d0df26187e67db78dc",
+      "bytes": 28485,
+      "elf_prefix": "efc51239f",
+      "start_ms": 16047,
+      "pass_ms": 34438,
+      "steps": 13,
+      "http_200": 10,
+      "lvgl_stack_min": 9084
+    },
+    {
+      "sha256": "0d6e1d7800135f8b6bc876705b6a9f14b9d183ab515fe9c8e56b87b0c5125289",
+      "bytes": 40612,
+      "elf_prefix": "efc51239f",
+      "start_ms": 17090,
+      "pass_ms": 34183,
+      "steps": 13,
+      "http_200": 12,
+      "lvgl_stack_min": 9084
+    }
+  ]
+}
