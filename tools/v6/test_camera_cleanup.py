@@ -9,7 +9,7 @@ from baseline import ROOT
 
 BOARD = ROOT / 'integration/v6/board/claw4-learning-v6/claw4_board.cc'
 FIXTURE = ROOT / 'tools/v6/camera_cleanup_fixture.cc'
-OUT = ROOT / 'out/s02'
+OUT = Path(os.environ.get('CLAW4_S02_OUT', ROOT / 'out/s02'))
 CXX = Path(os.environ.get('CLAW4_S02_CXX',
                           'E:/workbuddy/toolchains/w64devkit-2.9.1/bin/g++.exe'))
 

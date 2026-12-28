@@ -68,7 +68,11 @@ static std::vector<std::string> events;
 static unsigned char frame_storage[1024];
 static char log_buffer[256];
 template <typename... A> void capture_log(const char* fmt, A... args) {
-    std::snprintf(log_buffer, sizeof(log_buffer), fmt, args...);
+    if constexpr (sizeof...(args) == 0) {
+        std::snprintf(log_buffer, sizeof(log_buffer), "%s", fmt);
+    } else {
+        std::snprintf(log_buffer, sizeof(log_buffer), fmt, args...);
+    }
 }
 #define ESP_LOGI(tag, fmt, ...) capture_log(fmt, ##__VA_ARGS__)
 #define ESP_LOGW(tag, fmt, ...) capture_log(fmt, ##__VA_ARGS__)
