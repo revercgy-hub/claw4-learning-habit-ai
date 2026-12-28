@@ -88,6 +88,11 @@ class AcceleratorSession {
   std::optional<int> selectedChoice() const { return selected_choice_; }
   const std::string& pendingCheckinTaskId() const { return checkin_dialog_task_; }
 
+  // Single-lesson RAM cache. The board supplies a monotonic clock and
+  // independently verifies the study date against trusted local time.
+  void updateCacheClock(int64_t now_ms, bool date_valid);
+  bool offline() const { return offline_; }
+  std::optional<CardRating> draftRating() const { return draft_rating_; }
   void setConfigured(bool configured);
   void setAlarmActive(bool ringing);
 
@@ -149,6 +154,17 @@ class AcceleratorSession {
 
   bool from_checkin_ = false;
   unsigned review_index_ = 0;
+  void ClearCache();
+  bool CacheMatches(const SummarySnapshot& summary) const;
+  void Remember(const LessonResponse& lesson);
+  std::shared_ptr<LessonResponse> cached_;
+  std::string cache_filter_;
+  int64_t cache_clock_ = 0;
+  int64_t cache_deadline_ = 0;
+  bool date_valid_ = false;
+  bool offline_ = false;
+  std::optional<int> draft_choice_;
+  std::optional<CardRating> draft_rating_;
   void ClearProfile();
   void AcceptToday(const SummarySnapshot& snapshot);
   StudentRoster students_;

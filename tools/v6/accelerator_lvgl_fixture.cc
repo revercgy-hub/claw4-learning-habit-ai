@@ -537,6 +537,79 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+#ifdef CLAW4_FAMILY_SMOKE
+  {
+    FamilySmoke smoke;
+    SummarySnapshot summary;
+    assert(DecodeSummaryResponse(fixtures::kTodaySummaryV1, summary));
+    summary.family_roster = true;
+    summary.students = {{"s9", "联调九", "grade9"}, {"s7", "联调七", "grade7"},
+                        {"s8", "联调八", "grade8"}, {"peer", "联调同学", "grade7"}};
+    assert(!smoke.eligible(session));
+    pending_req = session.openToday();
+    int reads = 0;
+    for (int tick = 0; tick < 30 && !smoke.done(); ++tick) {
+      if (pending_req) {
+        const auto req = *pending_req;
+        pending_req.reset();
+        ++reads;
+        if (req.kind == AsyncOpKind::FetchToday) {
+          summary.student = req.student.empty() ? "s9" : req.student;
+          for (const auto& profile : summary.students) if (profile.id == summary.student) {
+            summary.grade = profile.grade;
+            summary.name = profile.name;
+          }
+          assert(session.completeToday(req.seq, {}, &summary));
+        } else {
+          LessonResponse lesson;
+          if (req.kind == AsyncOpKind::FetchCard) {
+            assert(DecodeCardsResponse(fixtures::kCardMathBeishida, lesson));
+            lesson.card->grade = summary.grade;
+          } else {
+            assert(req.kind == AsyncOpKind::FetchQuestion);  // Never a POST.
+            assert(DecodeQuestionsResponse(fixtures::kQuestion3Options, lesson));
+            lesson.question->grade = summary.grade;
+          }
+          lesson.summary = summary;
+          assert(session.completeLesson(req.seq, {}, &lesson));
+        }
+      }
+      do_render();
+      smoke.advance(widgets, session);
+      assert(!smoke.failed);
+    }
+    assert(smoke.done() && reads == 8 && session.summary()->student == "s7");
+    std::puts("PASS synthetic family smoke: 13 actions, 8 reads, 0 writes");
+    session = AcceleratorSession{};
+    page_sel.Open(PreviewPage::Learning);
+  }
+#endif
+
+  {
+    LessonResponse lesson;
+    assert(DecodeQuestionsResponse(fixtures::kQuestion3Options, lesson));
+    auto managed = lesson.summary;
+    managed.family_roster = true;
+    managed.students = {{managed.student, "小七", managed.grade}};
+    const auto req = session.openToday();
+    assert(session.completeToday(req->seq, {}, &managed));
+    session.updateCacheClock(1000, true);
+    const auto first = session.openQuestions("math");
+    assert(session.completeLesson(first->seq, {}, &lesson));
+    const auto retry = session.refreshCurrent();
+    assert(session.completeLesson(retry->seq, {ErrorKind::Network, 0, "offline"}, nullptr));
+    do_render();
+    assert(session.offline() && lv_obj_is_visible(widgets.reconnect));
+    ClickButton(widgets.q_opt_btns[1]);
+    SaveRawRgb(out_dir, "00_offline");
+    ClickButton(widgets.q_submit_btn);
+    assert(pending_req && pending_req->kind == AsyncOpKind::FetchQuestion);
+    assert(session.completeLesson(pending_req->seq, {}, &lesson));
+    assert(!session.offline() && session.selectedChoice() == 1);
+    pending_req.reset();
+    session = AcceleratorSession{};
+  }
+
   // A managed roster can contain siblings in the same grade and multiple pages.
   {
     auto req = session.openToday();

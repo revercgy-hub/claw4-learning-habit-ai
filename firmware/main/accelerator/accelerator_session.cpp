@@ -4,6 +4,58 @@
 
 namespace claw4::accelerator {
 
+void AcceleratorSession::ClearCache() {
+  cached_.reset();
+  draft_choice_.reset();
+  draft_rating_.reset();
+  cache_filter_.clear();
+  offline_ = false;
+}
+
+void AcceleratorSession::updateCacheClock(int64_t now_ms, bool date_valid) {
+  date_valid_ = date_valid;
+  if (cached_ && (!date_valid || now_ms < cache_clock_ || now_ms >= cache_deadline_)) {
+    if (offline_) {
+      card_.reset();
+      question_.reset();
+      selected_choice_.reset();
+      item_version_ = {};
+      ApplyFailure({ErrorKind::Network, 0, "缓存已过期，请联网刷新"});
+    }
+    ClearCache();
+  }
+  cache_clock_ = now_ms;
+}
+
+bool AcceleratorSession::CacheMatches(const SummarySnapshot& s) const {
+  if (!cached_ || !date_valid_ || student_.empty() || student_ != s.student ||
+      cache_clock_ >= cache_deadline_) return false;
+  const auto& v = cached_->summary;
+  return v.student == s.student && v.revision == s.revision && v.today == s.today &&
+         v.grade == s.grade && v.semester_key == s.semester_key;
+}
+
+void AcceleratorSession::Remember(const LessonResponse& lesson) {
+  if (student_.empty() || !date_valid_ || lesson.summary.student != student_ ||
+      reviewingMistakes() || (!lesson.card && !lesson.question)) {
+    ClearCache();
+    return;
+  }
+  // A new version or a changed option order invalidates the draft.
+  const bool same = CacheMatches(lesson.summary) && cache_filter_ == subject_filter_;
+  if (!same || !lesson.question || !cached_->question ||
+      lesson.question->id != cached_->question->id ||
+      lesson.question->stem != cached_->question->stem ||
+      lesson.question->options != cached_->question->options) draft_choice_.reset();
+  if (!same || !lesson.card || !cached_->card ||
+      lesson.card->id != cached_->card->id || lesson.card->front != cached_->card->front ||
+      lesson.card->back != cached_->card->back) draft_rating_.reset();
+  cached_ = std::make_shared<LessonResponse>(lesson);
+  cache_filter_ = subject_filter_;
+  cache_deadline_ = cache_clock_ + 600'000;
+  offline_ = false;
+}
+
 void AcceleratorSession::setConfigured(bool configured) {
   configured_ = configured;
   if (!configured_) {
@@ -26,7 +78,10 @@ void AcceleratorSession::setAlarmActive(bool ringing) {
 
 AsyncRequestSpec AcceleratorSession::IssueRequest(AsyncOpKind kind,
                                                   bool background) {
-  if (!background) next_question_.reset();
+  if (!background) {
+    next_question_.reset();
+    offline_ = false;
+  }
   AsyncRequestSpec spec;
   spec.seq = next_seq_++;
   spec.kind = kind;
@@ -56,6 +111,8 @@ void AcceleratorSession::ClearError() {
 }
 
 void AcceleratorSession::ApplyFailure(const ApiOutcome& outcome) {
+  if (outcome.error != ErrorKind::Network && outcome.error != ErrorKind::NetworkUncertain)
+    ClearCache();
   if (outcome.error == ErrorKind::Unauthorized) {
     const bool family = !student_.empty() || require_selection_ ||
                         (!demo_grade_ && outcome.http_status == 403);
@@ -75,6 +132,7 @@ void AcceleratorSession::ApplyFailure(const ApiOutcome& outcome) {
 }
 
 void AcceleratorSession::ClearProfile() {
+  ClearCache();
   // Preserve the sequence counter so a late response cannot match a new child.
   active_seq_ = background_seq_ = 0;
   busy_ = false;
@@ -100,6 +158,8 @@ void AcceleratorSession::ClearProfile() {
 }
 
 void AcceleratorSession::AcceptToday(const SummarySnapshot& snapshot) {
+  if (!CacheMatches(snapshot)) ClearCache();
+  offline_ = false;
   if (snapshot.family_roster) {
     students_ = snapshot.students;
     if (require_selection_) {
@@ -113,7 +173,7 @@ void AcceleratorSession::AcceptToday(const SummarySnapshot& snapshot) {
 }
 
 void AcceleratorSession::showStudents() {
-  if (mode_ != ScreenMode::Today || busy_ || alarm_active_ || write_uncertain_ ||
+  if (offline_ || mode_ != ScreenMode::Today || busy_ || alarm_active_ || write_uncertain_ ||
       students_.empty() || error_kind_ != ErrorKind::None) return;
   background_seq_ = 0;
   choosing_student_ = true;
@@ -327,6 +387,8 @@ std::optional<AsyncRequestSpec> AcceleratorSession::rateCard(
       !item_version_.valid()) {
     return std::nullopt;
   }
+  if (CacheMatches(*summary_)) draft_rating_ = rating;
+  if (offline_) return std::nullopt;
   auto spec = IssueRequest(AsyncOpKind::SubmitCardReview);
   spec.version = item_version_;
   spec.item_id = card_->id;
@@ -345,6 +407,7 @@ bool AcceleratorSession::chooseOption(int index) {
     return false;
   }
   selected_choice_ = index;
+  if (offline_) draft_choice_ = index;
   return true;
 }
 
@@ -361,6 +424,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::submitOrNextQuestion() {
     selected_choice_.reset();
     item_version_ = {};
     if (next_question_) {
+      Remember(*next_question_);
       question_ = next_question_->question;
       subjects_ = next_question_->subjects;
       item_version_ = next_question_->summary.version();
@@ -372,6 +436,8 @@ std::optional<AsyncRequestSpec> AcceleratorSession::submitOrNextQuestion() {
   if (!selected_choice_.has_value() || !item_version_.valid()) {
     return std::nullopt;
   }
+  if (offline_) return refreshCurrent();  // Always a GET; confirmation is a separate tap.
+  if (CacheMatches(*summary_)) draft_choice_ = selected_choice_;
   auto spec = IssueRequest(AsyncOpKind::SubmitAnswer);
   spec.version = item_version_;
   spec.item_id = question_->id;
@@ -455,6 +521,12 @@ bool AcceleratorSession::completeToday(uint64_t seq, const ApiOutcome& outcome,
   active_seq_ = 0;
   active_op_ = AsyncOpKind::None;
 
+  if (outcome.error == ErrorKind::Network && !write_uncertain_ &&
+      mode_ == ScreenMode::Today && summary_ && CacheMatches(*summary_)) {
+    ClearError();
+    offline_ = true;
+    return true;
+  }
   if (!outcome.ok() || !snapshot) {
     ApplyFailure(outcome.ok()
                      ? ApiOutcome{ErrorKind::Protocol, 0, "学习进度为空"}
@@ -478,12 +550,20 @@ bool AcceleratorSession::completeLesson(uint64_t seq, const ApiOutcome& outcome,
   active_seq_ = 0;
   active_op_ = AsyncOpKind::None;
 
-  if (!outcome.ok() || !lesson) {
+  const bool fallback = outcome.error == ErrorKind::Network && !write_uncertain_ &&
+      summary_ && CacheMatches(*summary_) && cache_filter_ == subject_filter_ &&
+      ((op == AsyncOpKind::FetchCard && cached_->card) ||
+       (op == AsyncOpKind::FetchQuestion && cached_->question));
+  if (fallback) {
+    lesson = cached_.get();
+    offline_ = true;
+  } else if (!outcome.ok() || !lesson) {
     ApplyFailure(outcome.ok() ? ApiOutcome{ErrorKind::Protocol, 0, "学习内容为空"}
                               : outcome);
     return true;
   }
   ClearError();
+  if (!fallback) Remember(*lesson);
   summary_ = lesson->summary;
   subjects_ = lesson->subjects;
   card_flipped_ = false;
@@ -492,11 +572,13 @@ bool AcceleratorSession::completeLesson(uint64_t seq, const ApiOutcome& outcome,
 
   if (op == AsyncOpKind::FetchCard && mode_ == ScreenMode::Cards) {
     card_ = lesson->card;
+    card_flipped_ = draft_rating_.has_value();
     question_.reset();
     item_version_ = card_.has_value() ? lesson->summary.version() : ItemVersion{};
   } else if (op == AsyncOpKind::FetchQuestion &&
              mode_ == ScreenMode::Questions) {
     question_ = lesson->question;
+    selected_choice_ = draft_choice_;
     card_.reset();
     item_version_ =
         question_.has_value() ? lesson->summary.version() : ItemVersion{};
@@ -529,6 +611,7 @@ bool AcceleratorSession::completeWrite(
   }
 
   ClearError();
+  ClearCache();
   summary_ = write_res->summary;
   // Consume the item version immediately so the same revision can never be reused.
   item_version_ = {};
@@ -540,6 +623,7 @@ bool AcceleratorSession::completeWrite(
   if (op == AsyncOpKind::SubmitCardReview) {
     if (matching && card_ && next->card && next->card->id != card_->id &&
         next->card->grade == summary_->grade && mode_ == ScreenMode::Cards) {
+      Remember(*next);
       card_ = next->card;
       subjects_ = next->subjects;
       card_flipped_ = false;

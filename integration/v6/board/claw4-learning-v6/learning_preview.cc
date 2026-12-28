@@ -228,6 +228,32 @@ std::atomic<bool> refresh_pending{false};
 lv_obj_t *host_panel, *panel, *counter, *progress, *state_label, *feedback_label, *subtitle;
 lv_obj_t *primary, *finish, *confirm, *cancel, *next_tasks, *accel_switch_btn, *task[2];
 v6::AcceleratorLvglWidgets accel_widgets;
+#ifdef CLAW4_FAMILY_SMOKE
+lv_obj_t* smoke_entry = nullptr;
+void RunFamilySmoke(Runtime& r) {
+  static v6::FamilySmoke smoke;
+  static bool started = false;
+  static int64_t next_ms = 0, deadline = 0;
+  const auto now = r.clock.monotonicMs();
+  if (smoke.failed || smoke.done() || now < next_ms) return;
+  next_ms = now + 1000;
+  if (!started) {
+    if (!smoke.eligible(r.accel) || r.accel.alarmActive() || r.accel.busy() ||
+        !smoke_entry || !lv_obj_is_visible(smoke_entry)) return;
+    started = true;
+    deadline = now + 120000;
+    ESP_LOGI(kTag, "FAMILY_SMOKE_START");
+    lv_obj_send_event(smoke_entry, LV_EVENT_CLICKED, nullptr);
+    return;
+  }
+  const int before = smoke.step;
+  if (now >= deadline) smoke.failed = true;
+  else smoke.advance(accel_widgets, r.accel);
+  if (smoke.failed) ESP_LOGE(kTag, "FAMILY_SMOKE_STOP step=%d", smoke.step);
+  else if (smoke.done()) ESP_LOGI(kTag, "FAMILY_SMOKE_PASS steps=%d", smoke.step);
+  else if (before != smoke.step) ESP_LOGI(kTag, "FAMILY_SMOKE_STEP=%d", smoke.step);
+}
+#endif
 std::size_t task_page = 0;
 
 void Show(lv_obj_t* obj, bool show) {
@@ -304,6 +330,9 @@ void Refresh() {
     ESP_LOGI(kTag, "LOCAL_FOCUS_CUE");
   }
   const auto now = Claw4TimerPreviewTrustedTime();
+  const auto& study_snapshot = r.accel.summary();
+  r.accel.updateCacheClock(r.clock.monotonicMs(), now && study_snapshot &&
+      v6::LearningTodayDateMatches(study_snapshot->today, *now));
   if (r.confirming && !r.commands.confirmationPending(now.value_or(0))) {
     r.commands.cancelConfirmation();
     r.confirming = r.voice_confirmation = false;
@@ -317,6 +346,9 @@ void Refresh() {
   Show(accel_switch_btn, !force_focus_confirm);
   if (showing_accel) {
     v6::RenderAcceleratorLvglView(accel_widgets, r.accel, true);
+#ifdef CLAW4_FAMILY_SMOKE
+    RunFamilySmoke(r);
+#endif
   }
   Text(subtitle, r.paired ? "已连接学习 · 专注计时" : "本地预览 · 示例任务");
   Text(counter, focus.has_session ? focus.countdown_text.c_str() : "--:--");
@@ -612,6 +644,9 @@ void Claw4LearningPreviewSetup(lv_obj_t* parent) {
   Claw4LearningPairingBegin();
   if (host_panel || !lvgl_port_lock(1000)) return;
   auto* entry = Claw4UiShortcut(parent, 370, "学习打卡", MATERIAL_SYMBOLS_EDIT_SQUARE, 0xE7F6EC, 0xBFE6D2);
+#ifdef CLAW4_FAMILY_SMOKE
+  smoke_entry = entry;
+#endif
   lv_obj_add_event_cb(entry, [](lv_event_t*) {
     ESP_LOGI(kTag, "LEARNING_ENTRY");
     Application::GetInstance().Schedule([] { Handle(Tap::ShowAccelerator); });

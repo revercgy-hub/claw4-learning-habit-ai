@@ -482,6 +482,77 @@ void TestBundledNextItem() {
   }
 }
 
+void TestOfflineFamilyLesson() {
+  LessonResponse quiz, card;
+  CHECK(DecodeQuestionsResponse(fixtures::kQuestion3Options, quiz));
+  CHECK(DecodeCardsResponse(fixtures::kCardMathBeishida, card));
+  const ApiOutcome down{ErrorKind::Network, 0, "offline"};
+  const auto prepare = [&](const LessonResponse& lesson) {
+    AcceleratorSession s;
+    auto summary = lesson.summary;
+    summary.family_roster = true;
+    summary.students = {{summary.student, "A", summary.grade}, {"sibling", "B", summary.grade}};
+    auto req = s.openToday();
+    CHECK(s.completeToday(req->seq, {}, &summary));
+    s.updateCacheClock(100, true);
+    req = lesson.card ? s.openCards("math") : s.openQuestions("math");
+    CHECK(s.completeLesson(req->seq, {}, &lesson));
+    req = s.openToday();
+    CHECK(s.completeToday(req->seq, down, nullptr) && s.offline());
+    req = lesson.card ? s.openCards("math") : s.openQuestions("math");
+    CHECK(s.completeLesson(req->seq, down, nullptr) && s.offline());
+    return s;
+  };
+  for (int change = 0; change <= 4; ++change) {
+    auto s = prepare(quiz);
+    CHECK(s.chooseOption(1));
+    auto verify = s.submitOrNextQuestion();
+    CHECK(verify && verify->kind == AsyncOpKind::FetchQuestion &&
+          verify->student == quiz.summary.student);
+    CHECK(s.completeLesson(verify->seq, down, nullptr));
+    CHECK(s.selectedChoice() == 1 && s.offline());
+    verify = s.refreshCurrent();
+    auto fresh = quiz;
+    if (change == 1) ++fresh.summary.revision;
+    if (change == 2) fresh.summary.today = "2030-01-01";
+    if (change == 3) fresh.question->id += "-different";
+    if (change == 4) std::swap(fresh.question->options[0], fresh.question->options[1]);
+    CHECK(s.completeLesson(verify->seq, {}, &fresh) && !s.offline());
+    auto confirmed = s.submitOrNextQuestion();
+    if (change) CHECK(!s.selectedChoice() && !confirmed);
+    else CHECK(confirmed && confirmed->kind == AsyncOpKind::SubmitAnswer && confirmed->choice == 1);
+  }
+  auto c = prepare(card);
+  CHECK(c.flipCard() && !c.rateCard(CardRating::Hard));
+  CHECK(c.draftRating() == CardRating::Hard);
+  auto verify = c.refreshCurrent();
+  CHECK(verify && verify->kind == AsyncOpKind::FetchCard);
+  CHECK(c.completeLesson(verify->seq, {}, &card));
+  CHECK(c.cardFlipped() && c.draftRating() == CardRating::Hard && !c.offline());
+  auto submit = c.rateCard(CardRating::Hard);
+  CHECK(submit && submit->kind == AsyncOpKind::SubmitCardReview);
+  std::optional<AsyncRequestSpec> follow;
+  CHECK(c.completeWrite(submit->seq, {ErrorKind::NetworkUncertain, 0, "lost"}, nullptr, follow));
+  verify = c.refreshCurrent();
+  CHECK(c.completeLesson(verify->seq, down, nullptr));
+  CHECK(c.writeUncertain() && !c.offline() && !c.rateCard(CardRating::Hard));
+
+  auto expired = prepare(quiz);
+  expired.updateCacheClock(600100, true);
+  CHECK(!expired.currentQuestion() && !expired.offline() && !expired.chooseOption(0));
+  auto midnight = prepare(card);
+  midnight.updateCacheClock(500, false);
+  CHECK(!midnight.currentCard() && !midnight.offline());
+  auto changed = prepare(quiz);
+  verify = changed.selectSubject("english");
+  CHECK(changed.completeLesson(verify->seq, down, nullptr));
+  CHECK(!changed.currentQuestion() && !changed.offline());
+  auto revoked = prepare(card);
+  verify = revoked.refreshCurrent();
+  CHECK(revoked.completeLesson(verify->seq, {ErrorKind::Unauthorized, 403, "revoked"}, nullptr));
+  CHECK(!revoked.offline() && !revoked.summary() && !revoked.currentCard());
+}
+
 void TestFamilyRoster() {
   const std::string roster = R"({"students":[
     {"student":"demo_7","name":"A","grade":"grade7"},
@@ -623,6 +694,7 @@ int VerifyFamilyWire(int choice) {
 
 int main(int argc, char** argv) {
   if (argc == 3 && std::string(argv[1]) == "--family-wire") return VerifyFamilyWire(std::stoi(argv[2]));
+  TestOfflineFamilyLesson();
   TestFamilyRoster();
   TestBundledNextItem();
   TestTextAndFormulaFormatting();

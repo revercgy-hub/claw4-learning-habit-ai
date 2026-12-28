@@ -202,6 +202,9 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
       MakeLabel(w.coins_badge, "0 币", 0, 0, kInk, style_text, 256);
   lv_obj_center(w.coins_label);
 
+  w.reconnect = MakeBtn(w.root, "离线 · 联网核对", 208, 8, 274, 62, kAmber, kInk,
+                        slot, AcceleratorUiAction::Refresh, style_text);
+  SetVisible(w.reconnect, false);
   w.close_btn = MakeBtn(w.root, "设备首页", 506, 8, 160, 62, kLilac, kInk, slot,
                         AcceleratorUiAction::CloseLearningPanel, style_text,
                         256);
@@ -590,6 +593,11 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
   SetVisible(w.nav_btn, can_go_back);
   (void)show_focus_switch;
   SetVisible(w.title_label, !can_go_back);
+  SetVisible(w.coins_badge, !session.offline());
+  SetVisible(w.reconnect, session.offline());
+  lv_obj_set_x(w.reconnect, can_go_back ? 208 : 278);
+  lv_obj_set_width(w.reconnect, can_go_back ? 274 : 212);
+  SetEnabled(w.reconnect, !busy);
   lv_obj_set_x(w.coins_badge, mode == ScreenMode::Today ? 278 : 236);
   SetEnabled(w.nav_btn, !session.alarmActive() && (!busy || session.activeRead()));
   if (sum.has_value()) {
@@ -688,7 +696,7 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
     }
 
     SetVisible(w.switch_student, !session.students().empty());
-    SetEnabled(w.switch_student, !busy && !session.writeUncertain());
+    SetEnabled(w.switch_student, !session.offline() && !busy && !session.writeUncertain());
     if (sum->demo_grade) date_disp += "    ·    选择学生";
     SetText(w.hero_date, date_disp.c_str());
     for (int i = 0; i < 3; ++i) {
@@ -903,7 +911,10 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
           "太简单\n" + card->intervals.easy,
       };
       for (int i = 0; i < 4; ++i) {
-        SetText(w.rate_labels[i], labels[i].c_str());
+        const bool draft = session.draftRating() == static_cast<CardRating>(i);
+        const auto text = draft ? labels[i].substr(0, labels[i].find('\n')) +
+            (session.offline() ? "\n未提交" : "\n点此确认") : labels[i];
+        SetText(w.rate_labels[i], text.c_str());
         SetEnabled(w.rate_btns[i], !busy);
       }
     }
@@ -1023,10 +1034,54 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
                       columns ? half[i / 2] : full[i]);
     }
 
-    SetText(w.q_submit_label, res.has_value() ? "下一题  >" : "提交答案");
+    SetText(w.q_submit_label, session.offline() ? "联网核对后再提交" :
+            (res.has_value() ? "下一题  >" : "提交答案"));
     SetEnabled(w.q_submit_btn,
                !busy && (res.has_value() || chosen.has_value()));
   }
 }
+
+#ifdef CLAW4_FAMILY_SMOKE
+bool FamilySmoke::eligible(const AcceleratorSession& s) const {
+  const auto& roster = s.students();
+  return roster.size() == 4 && roster[0].name == "联调九" && roster[0].grade == "grade9" &&
+         roster[1].name == "联调七" && roster[1].grade == "grade7" &&
+         roster[2].name == "联调八" && roster[2].grade == "grade8" &&
+         roster[3].name == "联调同学" && roster[3].grade == "grade7";
+}
+
+void FamilySmoke::advance(AcceleratorLvglWidgets& w, const AcceleratorSession& s) {
+  if (failed || done() || s.busy() || s.alarmActive()) return;
+  if (!eligible(s) || s.offline() || !s.summary() || s.errorKind() != ErrorKind::None) {
+    failed = true;
+    return;
+  }
+  const auto& roster = s.students();
+  const int expected = step < 2 ? 0 : step < 7 ? 1 : step < 12 ? 2 : 1;
+  if (s.summary()->student != roster[expected].id || s.summary()->grade != roster[expected].grade) {
+    failed = true;
+    return;
+  }
+  lv_obj_t* button = nullptr;
+  switch (step) {
+    case 0: case 5: case 10: button = w.switch_student; break;
+    case 1: case 6: button = w.student_rows[step == 1 ? 1 : 2]; break;
+    case 2: button = w.cards_tile; break;
+    case 3: if (s.currentCard()) button = w.flip_btn; break;
+    case 4: if (s.cardFlipped()) button = w.nav_btn; break;
+    case 7: button = w.questions_tile; break;
+    case 8: if (s.currentQuestion()) button = w.q_opt_btns[0]; break;
+    case 9: if (s.selectedChoice() == 0) button = w.nav_btn; break;
+    case 11: button = w.student_rows[1]; break;
+    case 12: button = w.close_btn; break;
+  }
+  if (!button || !lv_obj_is_visible(button) || lv_obj_has_state(button, LV_STATE_DISABLED)) {
+    failed = true;
+    return;
+  }
+  ++step;
+  lv_obj_send_event(button, LV_EVENT_CLICKED, nullptr);
+}
+#endif
 
 }  // namespace claw4::v6

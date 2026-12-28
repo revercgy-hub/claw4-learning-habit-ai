@@ -67,6 +67,7 @@ struct AcceleratorLvglWidgets {
   lv_obj_t* close_btn = nullptr;
 
   // Error / loading / empty state card
+  lv_obj_t* reconnect = nullptr;
   lv_obj_t* switch_student = nullptr;
   lv_obj_t* picker = nullptr;
   lv_obj_t* student_rows[3]{};
@@ -150,6 +151,17 @@ struct AcceleratorLvglWidgets {
   lv_obj_t* chk_confirm_math_hard_btn = nullptr;
   lv_obj_t* chk_cancel_btn = nullptr;
 };
+
+#ifdef CLAW4_FAMILY_SMOKE
+// Diagnostic build only. No raw input, POST buttons, pairing or NVS access.
+struct FamilySmoke {
+  int step = 0;
+  bool failed = false;
+  bool done() const { return step == 13; }
+  bool eligible(const accelerator::AcceleratorSession& session) const;
+  void advance(AcceleratorLvglWidgets& w, const accelerator::AcceleratorSession& session);
+};
+#endif
 
 using TextStylerFn = void (*)(lv_obj_t* label, int scale);
 

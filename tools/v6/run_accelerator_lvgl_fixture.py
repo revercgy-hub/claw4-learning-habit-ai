@@ -39,6 +39,7 @@ def main() -> None:
     parser.add_argument("--fonts", type=Path, required=True)
     parser.add_argument("--cxx", type=Path, required=True)
     parser.add_argument("--cc", type=Path, required=True)
+    parser.add_argument("--family-smoke", action="store_true", help="Run the read-only synthetic roster scenario")
     parser.add_argument("--out", type=Path, default=ROOT / "out/accelerator-lvgl")
     args = parser.parse_args()
 
@@ -135,6 +136,7 @@ def main() -> None:
         [
             str(args.cxx),
             "-std=c++17",
+            *(["-DCLAW4_FAMILY_SMOKE=1"] if args.family_smoke else []),
             "-O2",
             "-Wall",
             "-Wextra",
