@@ -7,7 +7,7 @@ namespace claw4::accelerator {
 void AcceleratorSession::setConfigured(bool configured) {
   configured_ = configured;
   if (!configured_) {
-    next_question_.reset();
+    ClearProfile();
     busy_ = false;
     active_seq_ = 0;
     background_seq_ = 0;
@@ -33,6 +33,8 @@ AsyncRequestSpec AcceleratorSession::IssueRequest(AsyncOpKind kind,
   spec.background = background;
   spec.subject = subject_filter_;
   spec.demo_grade = demo_grade_;
+  spec.student = student_;
+  spec.roster_only = require_selection_;
   if (background) {
     background_seq_ = spec.seq;
   } else {
@@ -54,10 +56,84 @@ void AcceleratorSession::ClearError() {
 }
 
 void AcceleratorSession::ApplyFailure(const ApiOutcome& outcome) {
+  if (outcome.error == ErrorKind::Unauthorized) {
+    const bool family = !student_.empty() || require_selection_ ||
+                        (!demo_grade_ && outcome.http_status == 403);
+    ClearProfile();
+    require_selection_ = family;
+  }
   if (write_uncertain_) return;  // Failed refresh: retain the verification prompt.
+  if (outcome.error == ErrorKind::Conflict) {
+    item_version_ = {};
+    selected_choice_.reset();
+    checkin_dialog_task_.clear();
+    next_question_.reset();
+  }
   error_kind_ = outcome.error;
   error_message_ = outcome.message;
   write_uncertain_ = (outcome.error == ErrorKind::NetworkUncertain);
+}
+
+void AcceleratorSession::ClearProfile() {
+  // Preserve the sequence counter so a late response cannot match a new child.
+  active_seq_ = background_seq_ = 0;
+  busy_ = false;
+  active_op_ = AsyncOpKind::None;
+  mode_ = ScreenMode::Today;
+  student_.clear();
+  students_.clear();
+  choosing_student_ = require_selection_ = false;
+  student_offset_ = review_index_ = 0;
+  demo_grade_ = 0;
+  subject_filter_.clear();
+  subjects_.clear();
+  summary_.reset();
+  next_question_.reset();
+  answer_result_.reset();
+  selected_choice_.reset();
+  question_.reset();
+  card_.reset();
+  card_flipped_ = from_checkin_ = false;
+  item_version_ = {};
+  checkin_dialog_task_.clear();
+  ClearError();
+}
+
+void AcceleratorSession::AcceptToday(const SummarySnapshot& snapshot) {
+  if (snapshot.family_roster) {
+    students_ = snapshot.students;
+    if (require_selection_) {
+      choosing_student_ = true;
+      student_offset_ = 0;
+      return;
+    }
+    student_ = snapshot.student;
+  }
+  summary_ = snapshot;
+}
+
+void AcceleratorSession::showStudents() {
+  if (mode_ != ScreenMode::Today || busy_ || alarm_active_ || write_uncertain_ ||
+      students_.empty() || error_kind_ != ErrorKind::None) return;
+  background_seq_ = 0;
+  choosing_student_ = true;
+  student_offset_ = 0;
+}
+
+void AcceleratorSession::nextStudents() {
+  if (choosing_student_ && !busy_ && !alarm_active_) {
+    student_offset_ += 3;
+    if (student_offset_ >= students_.size()) student_offset_ = 0;
+  }
+}
+
+std::optional<AsyncRequestSpec> AcceleratorSession::selectStudent(std::size_t row) {
+  if (!configured_ || alarm_active_ || busy_ || write_uncertain_ || !choosing_student_ ||
+      row >= 3 || student_offset_ + row >= students_.size()) return std::nullopt;
+  auto target = students_[student_offset_ + row].id;
+  ClearProfile();
+  student_ = std::move(target);
+  return openToday();
 }
 
 std::optional<AsyncRequestSpec> AcceleratorSession::selectDemo(int grade) {
@@ -85,6 +161,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::openToday() {
   if (busy_ && !activeRead()) {
     return std::nullopt;
   }
+  choosing_student_ = false;
   if (reviewingMistakes()) subject_filter_.clear();
   mode_ = ScreenMode::Today;
   checkin_dialog_task_.clear();
@@ -104,6 +181,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::openToday() {
 
 std::optional<AsyncRequestSpec> AcceleratorSession::openCards(
     const std::string& subject) {
+  if (choosing_student_ || require_selection_) return std::nullopt;
   if (alarm_active_ || busy_) return std::nullopt;
   if (!configured_) {
     error_kind_ = ErrorKind::Unauthorized;
@@ -125,6 +203,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::openCards(
 
 std::optional<AsyncRequestSpec> AcceleratorSession::openQuestions(
     const std::string& subject) {
+  if (choosing_student_ || require_selection_) return std::nullopt;
   if (alarm_active_ || busy_) return std::nullopt;
   if (!configured_) {
     error_kind_ = ErrorKind::Unauthorized;
@@ -145,6 +224,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::openQuestions(
 }
 
 std::optional<AsyncRequestSpec> AcceleratorSession::openCheckin() {
+  if (choosing_student_ || require_selection_) return std::nullopt;
   if (alarm_active_ || busy_) return std::nullopt;
   if (!configured_) {
     error_kind_ = ErrorKind::Unauthorized;
@@ -187,7 +267,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::refreshCurrent() {
 }
 
 std::optional<AsyncRequestSpec> AcceleratorSession::pollBackgroundSummary() {
-  if (alarm_active_ || busy_ || !configured_ || write_uncertain_ ||
+  if (choosing_student_ || require_selection_ || alarm_active_ || busy_ || !configured_ || write_uncertain_ ||
       error_kind_ != ErrorKind::None || !checkin_dialog_task_.empty()) {
     return std::nullopt;
   }
@@ -355,11 +435,15 @@ bool AcceleratorSession::completeToday(uint64_t seq, const ApiOutcome& outcome,
                                        const SummarySnapshot* snapshot) {
   if (seq == background_seq_ && background_seq_ != 0) {
     background_seq_ = 0;
+    if (outcome.error == ErrorKind::Unauthorized) {
+      ApplyFailure(outcome);
+      return true;
+    }
     // Background poll only updates summary when still on Today/Checkin and no
     // active foreground item holds an unsubmitted version.
     if ((mode_ == ScreenMode::Today || mode_ == ScreenMode::Checkin) &&
         !busy_ && !item_version_.valid() && outcome.ok() && snapshot) {
-      summary_ = *snapshot;
+      AcceptToday(*snapshot);
     }
     return true;
   }
@@ -378,7 +462,7 @@ bool AcceleratorSession::completeToday(uint64_t seq, const ApiOutcome& outcome,
     return true;
   }
   ClearError();
-  summary_ = *snapshot;
+  AcceptToday(*snapshot);
   return true;
 }
 

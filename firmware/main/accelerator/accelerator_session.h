@@ -55,6 +55,8 @@ struct AsyncRequestSpec {
   int choice = -1;
   MathCheckinMode math_mode = MathCheckinMode::None;
   int demo_grade = 0;
+  std::string student;
+  bool roster_only = false;
 };
 
 class AcceleratorSession {
@@ -92,6 +94,12 @@ class AcceleratorSession {
   // Navigation & local UI interactions (non-network or starts an AsyncRequestSpec).
   std::optional<AsyncRequestSpec> openToday();
   std::optional<AsyncRequestSpec> goBack();
+  const StudentRoster& students() const { return students_; }
+  bool choosingStudent() const { return choosing_student_; }
+  std::size_t studentOffset() const { return student_offset_; }
+  void showStudents();
+  void nextStudents();
+  std::optional<AsyncRequestSpec> selectStudent(std::size_t row);
   std::optional<AsyncRequestSpec> selectDemo(int grade);
   std::optional<AsyncRequestSpec> openCards(const std::string& subject = "");
   std::optional<AsyncRequestSpec> openQuestions(const std::string& subject = "");
@@ -141,6 +149,13 @@ class AcceleratorSession {
 
   bool from_checkin_ = false;
   unsigned review_index_ = 0;
+  void ClearProfile();
+  void AcceptToday(const SummarySnapshot& snapshot);
+  StudentRoster students_;
+  std::string student_;
+  bool choosing_student_ = false;
+  bool require_selection_ = false;
+  std::size_t student_offset_ = 0;
   int demo_grade_ = 0;
   std::string subject_filter_;
   std::optional<SummarySnapshot> summary_;

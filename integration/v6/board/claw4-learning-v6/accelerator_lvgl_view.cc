@@ -224,6 +224,26 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
       w.status_box, "刷新进度", 198, 286, 240, 62, kTeal, 0xFFFFFF, slot,
       AcceleratorUiAction::Refresh, style_text, 276, &w.status_action_label);
 
+  w.picker = lv_obj_create(w.root);
+  StyleSurface(w.picker, kWhite, 22, 2, kBorder);
+  lv_obj_set_pos(w.picker, 24, 90);
+  lv_obj_set_size(w.picker, 636, 540);
+  lv_obj_remove_flag(w.picker, LV_OBJ_FLAG_SCROLLABLE);
+  MakeLabel(w.picker, "选择学生", 32, 24, kInk, style_text, 296, 540);
+  for (int i = 0; i < 3; ++i) {
+    w.student_rows[i] = MakeBtn(w.picker, "", 28, 92 + i * 110, 576, 92,
+        kMint, kInk, slot, static_cast<AcceleratorUiAction>(
+            static_cast<int>(AcceleratorUiAction::Student0) + i),
+        style_text, 256, &w.student_names[i]);
+    lv_obj_set_width(w.student_names[i], 540);
+    lv_label_set_long_mode(w.student_names[i], LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(w.student_names[i], 40);
+    lv_obj_set_style_text_align(w.student_names[i], LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+  }
+  w.more_students = MakeBtn(w.picker, "下一页", 196, 438, 240, 72, kTeal,
+      kWhite, slot, AcceleratorUiAction::MoreStudents, style_text);
+  SetVisible(w.picker, false);
+
   // --- 1) Today Overview View (y: 80..650) ---
   w.today_view = lv_obj_create(w.root);
   StyleSurface(w.today_view, kPaper, 0);
@@ -250,6 +270,9 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
         style_text, 256);
     SetVisible(w.demo_buttons[i], false);
   }
+  w.switch_student = MakeBtn(w.hero_card, "选择学生", 394, 44, 230, 68,
+      kWhite, kInk, slot, AcceleratorUiAction::ChooseStudent, style_text);
+  SetVisible(w.switch_student, false);
   w.hero_bar = lv_bar_create(w.hero_card);
   lv_obj_set_pos(w.hero_bar, 24, 168);
   lv_obj_set_size(w.hero_bar, 600, 14);
@@ -563,9 +586,10 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
   const auto& sum = session.summary();
 
   // Header
-  SetVisible(w.nav_btn, mode != ScreenMode::Today);
+  const bool can_go_back = mode != ScreenMode::Today || (session.choosingStudent() && sum);
+  SetVisible(w.nav_btn, can_go_back);
   (void)show_focus_switch;
-  SetVisible(w.title_label, mode == ScreenMode::Today);
+  SetVisible(w.title_label, !can_go_back);
   lv_obj_set_x(w.coins_badge, mode == ScreenMode::Today ? 278 : 236);
   SetEnabled(w.nav_btn, !session.alarmActive() && (!busy || session.activeRead()));
   if (sum.has_value()) {
@@ -589,6 +613,26 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
   SetVisible(w.cards_view, false);
   SetVisible(w.questions_view, false);
   SetVisible(w.checkin_view, false);
+
+  SetVisible(w.picker, session.choosingStudent());
+  if (session.choosingStudent()) {
+    const auto& profiles = session.students();
+    SetVisible(w.more_students, profiles.size() > 3);
+    for (int i = 0; i < 3; ++i) {
+      const auto index = session.studentOffset() + i;
+      SetVisible(w.student_rows[i], index < profiles.size());
+      if (index >= profiles.size()) {
+        SetText(w.student_names[i], "");
+        continue;
+      }
+      const auto& profile = profiles[index];
+      const auto title = std::to_string(index + 1) + "    " +
+          FormatGradeSemesterLabel(profile.grade, "") + "    " + profile.name;
+      SetText(w.student_names[i], title.c_str());
+      SetBgColor(w.student_rows[i], sum && profile.id == sum->student ? kAmber : kMint);
+    }
+    return;
+  }
 
   // 1. Error / unconfigured / initial loading state
   if (session.errorKind() != ErrorKind::None) {
@@ -643,6 +687,8 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
       if (date_disp[i] == '-') date_disp[i] = '/';
     }
 
+    SetVisible(w.switch_student, !session.students().empty());
+    SetEnabled(w.switch_student, !busy && !session.writeUncertain());
     if (sum->demo_grade) date_disp += "    ·    选择学生";
     SetText(w.hero_date, date_disp.c_str());
     for (int i = 0; i < 3; ++i) {

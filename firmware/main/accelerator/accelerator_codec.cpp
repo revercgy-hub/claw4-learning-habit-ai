@@ -310,6 +310,8 @@ bool ParseCourse(const JsonVal& obj, CourseLocation& out) {
 bool ParseSummaryRoot(const JsonVal& root, SummarySnapshot& out) {
   SummarySnapshot s;
   if (Field(root, "demoGrade") && !IntField(root, "demoGrade", s.demo_grade, 7, 9)) return false;
+  if (Field(root, "familyRoster") &&
+      (!BoolField(root, "familyRoster", s.family_roster) || s.demo_grade)) return false;
   if (!StrField(root, "student", s.student, false, 128) ||
       !StrField(root, "name", s.name, false, 128) ||
       !StrField(root, "grade", s.grade, false, 16) || !IsValidGrade(s.grade) ||
@@ -517,6 +519,27 @@ void WriteCommonFields(std::ostringstream& out, const ItemVersion& version,
 }
 
 }  // namespace
+
+bool DecodeStudentsResponse(std::string_view json, StudentRoster& out) {
+  JsonVal root;
+  if (json.size() > kMaxAcceleratorJsonBytes || !Parser(json).Parse(root)) return false;
+  const auto* list = Field(root, "students");
+  if (!list || list->kind != JsonVal::Kind::Array || list->array.empty() ||
+      list->array.size() > 32) return false;
+  StudentRoster parsed;
+  for (const auto& item : list->array) {
+    StudentProfile s;
+    if (!StrField(item, "student", s.id, false, 128) ||
+        !StrField(item, "name", s.name, false, 128) ||
+        !StrField(item, "grade", s.grade, false, 16) || !IsValidGrade(s.grade)) return false;
+    for (unsigned char c : s.id)
+      if (!std::isalnum(c) && c != '-' && c != '_') return false;
+    for (const auto& other : parsed) if (other.id == s.id) return false;
+    parsed.push_back(std::move(s));
+  }
+  out = std::move(parsed);
+  return true;
+}
 
 bool DecodeSummaryResponse(std::string_view json, SummarySnapshot& out) {
   JsonVal root;

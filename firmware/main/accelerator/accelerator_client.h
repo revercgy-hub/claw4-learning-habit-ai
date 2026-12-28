@@ -34,12 +34,14 @@ class AcceleratorClient {
   static bool IsSafeEndpointUrl(const std::string& url);
 
   void setNextSubject(const std::string& subject) { next_subject_ = subject; }
+  void setStudent(const std::string& id) { student_ = id; }
   void setDemoGrade(int grade) { demo_grade_ = grade; }
   void setBearerToken(std::string token) { bearer_token_ = std::move(token); }
   const std::string& bearerToken() const { return bearer_token_; }
   void clearBearerToken() { bearer_token_.clear(); }
 
-  ApiOutcome fetchToday(SummarySnapshot& out);
+  ApiOutcome fetchToday(SummarySnapshot& out, bool roster_only = false);
+  ApiOutcome fetchStudents(StudentRoster& out);
   ApiOutcome fetchCard(const std::string& subject, LessonResponse& out);
   ApiOutcome fetchQuestion(const std::string& subject, LessonResponse& out);
 
@@ -69,6 +71,7 @@ class AcceleratorClient {
   std::string route_prefix_;
   int64_t timeout_ms_;
   std::optional<std::string> next_subject_;
+  std::string student_;
   int demo_grade_ = 0;
   std::string bearer_token_;
 };

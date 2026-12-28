@@ -75,7 +75,14 @@ struct DailyGoals {
   int cards = 15;
 };
 
+struct StudentProfile {
+  std::string id, name, grade;
+};
+using StudentRoster = std::vector<StudentProfile>;
+
 struct SummarySnapshot {
+  bool family_roster = false;
+  StudentRoster students;
   int demo_grade = 0;  // Only advertised by the isolated synthetic gateway.
   std::string student;
   std::string name;

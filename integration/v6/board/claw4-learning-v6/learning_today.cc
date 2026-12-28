@@ -197,12 +197,13 @@ void Worker::Run() {
       return res;
     }
     accel_client.setDemoGrade(req.demo_grade);
+    accel_client.setStudent(req.student);
     accel_client.setNextSubject(req.subject);
     accel_client.setBearerToken(client.accessToken());
     const auto run_once = [&]() -> accelerator::ApiOutcome {
       switch (req.kind) {
         case accelerator::AsyncOpKind::FetchToday: {
-          return accel_client.fetchToday(res->summary.emplace());
+          return accel_client.fetchToday(res->summary.emplace(), req.roster_only);
         }
         case accelerator::AsyncOpKind::FetchCard: {
           return accel_client.fetchCard(req.subject, res->lesson.emplace());
@@ -227,7 +228,7 @@ void Worker::Run() {
     res->outcome = run_once();
     // If the short-lived device token expired, clear and re-auth once (safe for
     // 401 since upstream never mutated state on an unauthorized call).
-    if (res->outcome.error == accelerator::ErrorKind::Unauthorized) {
+    if (res->outcome.error == accelerator::ErrorKind::Unauthorized && res->outcome.http_status == 401) {
       client.clearAuth();
       if (authenticate(auth_err)) {
         accel_client.setBearerToken(client.accessToken());

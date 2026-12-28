@@ -342,6 +342,13 @@ int main(int argc, char** argv) {
           case Act::CloseLearningPanel:
             page_sel.Close(PreviewPage::Learning);
             break;
+          case Act::ChooseStudent: session.showStudents(); break;
+          case Act::MoreStudents: session.nextStudents(); break;
+          case Act::Student0:
+          case Act::Student1:
+          case Act::Student2:
+            pending_req = session.selectStudent(static_cast<int>(act) - static_cast<int>(Act::Student0));
+            break;
           case Act::DemoSeven: pending_req = session.selectDemo(7); break;
           case Act::DemoEight: pending_req = session.selectDemo(8); break;
           case Act::DemoNine: pending_req = session.selectDemo(9); break;
@@ -528,6 +535,32 @@ int main(int argc, char** argv) {
     assert(session.summary()->counts.questions == today.counts.questions + 6);
     std::puts("PASS LVGL session: 5 uncertain, 1 accepted, alarm, back, late GET/POST, failed refresh");
     return 0;
+  }
+
+  // A managed roster can contain siblings in the same grade and multiple pages.
+  {
+    auto req = session.openToday();
+    SummarySnapshot family;
+    assert(DecodeSummaryResponse(fixtures::kTodaySummaryV1, family));
+    family.family_roster = true;
+    family.name = "小七";
+    family.students = {{family.student, "小七", "grade7"}, {"peer", "小八", "grade7"},
+                       {"third", "学习少年", "grade8"}, {"last", "学生", "grade9"}};
+    assert(session.completeToday(req->seq, {}, &family));
+    do_render();
+    assert(!lv_obj_has_flag(widgets.switch_student, LV_OBJ_FLAG_HIDDEN));
+    ClickButton(widgets.switch_student);
+    do_render();
+    assert(session.choosingStudent());
+    assert(!lv_obj_has_flag(widgets.nav_btn, LV_OBJ_FLAG_HIDDEN));
+    for (auto* row : widgets.student_rows) AssertInside720(row);
+    SaveRawRgb(out_dir, "00_students");
+    ClickButton(widgets.more_students);
+    do_render();
+    assert(lv_obj_has_flag(widgets.student_rows[1], LV_OBJ_FLAG_HIDDEN));
+    ClickButton(widgets.student_rows[0]);
+    assert(pending_req && pending_req->student == "last" && !session.summary());
+    session = AcceleratorSession{};
   }
 
   // --- Flow 0: Initial Today screen ---

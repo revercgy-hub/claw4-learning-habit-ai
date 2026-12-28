@@ -335,6 +335,9 @@ def _handle_accelerator_proxy(
         transport=getattr(app.state, "accelerator_transport", None),
     )
     payload.pop("demoGrade", None)
+    payload.pop("familyRoster", None)
+    if cfg.students and action == "today" and status_code == 200:
+        payload["familyRoster"] = True
     if grade and status_code == 200:
         expected = "child_main" if grade == 9 else f"demo{grade}"
         if payload.get("student") != expected or payload.get("grade") != f"grade{grade}":

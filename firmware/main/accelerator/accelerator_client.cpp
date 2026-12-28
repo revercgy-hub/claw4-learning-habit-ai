@@ -90,6 +90,14 @@ sync::HttpResponse AcceleratorClient::Perform(
     const std::string& body, bool& url_rejected) {
   url_rejected = false;
   std::string full_url = JoinUrl(base_url_, route_prefix_, action_and_query);
+  if (demo_grade_ && (!student_.empty() || action_and_query == "students")) {
+    url_rejected = true;
+    return {};
+  }
+  if (!student_.empty() && action_and_query != "students") {
+    full_url += (action_and_query.find('?') == std::string::npos ? "?student=" : "&student=");
+    full_url += UrlEncodeComponent(student_);
+  }
   if (demo_grade_) {
     full_url += (action_and_query.find('?') == std::string::npos ? "?demo=" : "&demo=");
     full_url += std::to_string(demo_grade_);
@@ -148,7 +156,23 @@ ApiOutcome AcceleratorClient::ClassifyFailure(const sync::HttpResponse& resp,
   return out;
 }
 
-ApiOutcome AcceleratorClient::fetchToday(SummarySnapshot& out) {
+ApiOutcome AcceleratorClient::fetchStudents(StudentRoster& out) {
+  if (bearer_token_.empty()) return {ErrorKind::Unauthorized, 401, "设备未绑定"};
+  bool rejected = false;
+  auto resp = Perform("GET", "students", "", rejected);
+  if (rejected) return {ErrorKind::Protocol, 0, "学习档案配置错误"};
+  if (!resp.transport_ok || resp.status != 200) return ClassifyFailure(resp, false);
+  if (!DecodeStudentsResponse(resp.body, out))
+    return {ErrorKind::Protocol, 200, "学生名单异常"};
+  return {ErrorKind::None, 200, {}};
+}
+
+ApiOutcome AcceleratorClient::fetchToday(SummarySnapshot& out, bool roster_only) {
+  if (roster_only) {
+    out = {};
+    out.family_roster = true;
+    return fetchStudents(out.students);
+  }
   if (bearer_token_.empty()) {
     return {ErrorKind::Unauthorized, 401, "设备未绑定"};
   }
@@ -158,8 +182,16 @@ ApiOutcome AcceleratorClient::fetchToday(SummarySnapshot& out) {
   if (!resp.transport_ok || resp.status < 200 || resp.status >= 300) {
     return ClassifyFailure(resp, false);
   }
-  if (!DecodeSummaryResponse(resp.body, out)) {
+  if (!DecodeSummaryResponse(resp.body, out) ||
+      (!student_.empty() && (!out.family_roster || student_ != out.student))) {
     return {ErrorKind::Protocol, resp.status, "学习进度数据格式异常"};
+  }
+  if (out.family_roster) {
+    auto result = fetchStudents(out.students);
+    if (!result.ok()) return result;
+    for (const auto& profile : out.students)
+      if (profile.id == out.student) return result;
+    return {ErrorKind::Unauthorized, 403, "请重新选择学生"};
   }
   return {ErrorKind::None, resp.status, {}};
 }
@@ -179,7 +211,8 @@ ApiOutcome AcceleratorClient::fetchCard(const std::string& subject,
   if (!resp.transport_ok || resp.status < 200 || resp.status >= 300) {
     return ClassifyFailure(resp, false);
   }
-  if (!DecodeCardsResponse(resp.body, out)) {
+  if (!DecodeCardsResponse(resp.body, out) ||
+      (!student_.empty() && (out.summary.student != student_ || out.summary.demo_grade))) {
     return {ErrorKind::Protocol, resp.status, "闪卡数据格式异常"};
   }
   return {ErrorKind::None, resp.status, {}};
@@ -200,7 +233,8 @@ ApiOutcome AcceleratorClient::fetchQuestion(const std::string& subject,
   if (!resp.transport_ok || resp.status < 200 || resp.status >= 300) {
     return ClassifyFailure(resp, false);
   }
-  if (!DecodeQuestionsResponse(resp.body, out)) {
+  if (!DecodeQuestionsResponse(resp.body, out) ||
+      (!student_.empty() && (out.summary.student != student_ || out.summary.demo_grade))) {
     return {ErrorKind::Protocol, resp.status, "题目数据格式异常"};
   }
   return {ErrorKind::None, resp.status, {}};
@@ -213,6 +247,8 @@ ApiOutcome AcceleratorClient::submitCardReview(const ItemVersion& version,
   if (bearer_token_.empty()) {
     return {ErrorKind::Unauthorized, 401, "设备未绑定"};
   }
+  if (!student_.empty() && student_ != version.student)
+    return {ErrorKind::Conflict, 409, "学生已切换，请刷新进度"};
   const std::string body = EncodeCardReviewRequest(version, card_id, rating, next_subject_ ? &*next_subject_ : nullptr);
   if (body.empty()) {
     return {ErrorKind::Rejected, 400, "提交参数无效"};
@@ -233,6 +269,8 @@ ApiOutcome AcceleratorClient::submitAnswer(const ItemVersion& version,
   if (bearer_token_.empty()) {
     return {ErrorKind::Unauthorized, 401, "设备未绑定"};
   }
+  if (!student_.empty() && student_ != version.student)
+    return {ErrorKind::Conflict, 409, "学生已切换，请刷新进度"};
   const std::string body = EncodeAnswerRequest(version, question_id, choice, next_subject_ ? &*next_subject_ : nullptr);
   if (body.empty()) {
     return {ErrorKind::Rejected, 400, "提交选项无效"};
@@ -255,6 +293,8 @@ ApiOutcome AcceleratorClient::submitCheckin(const ItemVersion& version,
   if (bearer_token_.empty()) {
     return {ErrorKind::Unauthorized, 401, "设备未绑定"};
   }
+  if (!student_.empty() && student_ != version.student)
+    return {ErrorKind::Conflict, 409, "学生已切换，请刷新进度"};
   const std::string body = EncodeCheckinRequest(version, task_id, mode);
   if (body.empty()) {
     return {ErrorKind::Rejected, 400, "打卡任务参数无效"};

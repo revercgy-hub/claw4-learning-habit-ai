@@ -46,6 +46,7 @@ enum class AcceleratorUiAction : uint8_t {
   SwitchToFocusTasks,
   CloseLearningPanel,
   DemoSeven, DemoEight, DemoNine,
+  ChooseStudent, Student0, Student1, Student2, MoreStudents,
 };
 
 struct AcceleratorLvglCallbacks {
@@ -66,6 +67,11 @@ struct AcceleratorLvglWidgets {
   lv_obj_t* close_btn = nullptr;
 
   // Error / loading / empty state card
+  lv_obj_t* switch_student = nullptr;
+  lv_obj_t* picker = nullptr;
+  lv_obj_t* student_rows[3]{};
+  lv_obj_t* student_names[3]{};
+  lv_obj_t* more_students = nullptr;
   lv_obj_t* status_box = nullptr;
   lv_obj_t* status_title = nullptr;
   lv_obj_t* status_detail = nullptr;

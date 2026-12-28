@@ -276,6 +276,7 @@ void Refresh() {
   // polling, so wait for an authenticated snapshot before auto-loading.
   // Explicit taps still call openToday() independently.
   if (r.paired && r.worker_started && r.backend_authorized && r.show_accelerator &&
+      !r.accel.choosingStudent() &&
       r.clock.monotonicMs() >= r.next_accel_poll_ms) {
     r.next_accel_poll_ms = r.clock.monotonicMs() + 30'000;
     if (!r.accel.summary().has_value() && !r.accel.busy() &&
@@ -447,6 +448,13 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
   std::optional<accelerator::AsyncRequestSpec> spec;
   using Act = v6::AcceleratorUiAction;
   switch (act) {
+    case Act::ChooseStudent: r.accel.showStudents(); break;
+    case Act::MoreStudents: r.accel.nextStudents(); break;
+    case Act::Student0:
+    case Act::Student1:
+    case Act::Student2:
+      spec = r.accel.selectStudent(static_cast<int>(act) - static_cast<int>(Act::Student0));
+      break;
     case Act::DemoSeven: spec = r.accel.selectDemo(7); break;
     case Act::DemoEight: spec = r.accel.selectDemo(8); break;
     case Act::DemoNine: spec = r.accel.selectDemo(9); break;

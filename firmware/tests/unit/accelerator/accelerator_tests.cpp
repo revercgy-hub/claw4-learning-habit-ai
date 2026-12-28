@@ -1,6 +1,7 @@
 // Host C++17 contract, boundary, concurrency, and state-machine tests for
 // Learning Accelerator v1 integration (Issue #1 Phase 1 & Phase 2).
 #include <cstdio>
+#include <iostream>
 #include <map>
 #include <string>
 #include <vector>
@@ -481,9 +482,148 @@ void TestBundledNextItem() {
   }
 }
 
+void TestFamilyRoster() {
+  const std::string roster = R"({"students":[
+    {"student":"demo_7","name":"A","grade":"grade7"},
+    {"student":"other","name":"B","grade":"grade7"},
+    {"student":"third","name":"C","grade":"grade8"},
+    {"student":"fourth","name":"D","grade":"grade9"}]})";
+  StudentRoster list;
+  CHECK(DecodeStudentsResponse(roster, list) && list.size() == 4);
+  CHECK(!DecodeStudentsResponse(R"({"students":[]})", list));
+  CHECK(!DecodeStudentsResponse(R"({"students":[{"student":"x&demo=8","name":"X","grade":"grade8"}]})", list));
+  auto duplicate = roster;
+  duplicate.replace(duplicate.find("other"), 5, "demo_7");
+  CHECK(!DecodeStudentsResponse(duplicate, list));
+  ScriptedTransport transport;
+  AcceleratorClient client(transport, "https://127.0.0.1:8744",
+                           AcceleratorClient::FamilyBackendRoutePrefix("child-1"));
+  client.setBearerToken("test-only");
+  std::string payload = fixtures::kTodaySummaryV1;
+  payload.insert(payload.find('{') + 1, "\"familyRoster\":true,");
+  transport.queue.push_back({true, 200, payload});
+  transport.queue.push_back({true, 200, roster});
+  SummarySnapshot snap;
+  CHECK(client.fetchToday(snap).ok());
+  CHECK(transport.calls.back().url.find("/students") != std::string::npos);
+  AcceleratorSession session;
+  auto first = session.openToday();
+  CHECK(session.completeToday(first->seq, {}, &snap));
+  auto late = session.pollBackgroundSummary();
+  CHECK(late && late->student == "demo_7");
+  session.showStudents();
+  CHECK(!session.openCards("") && !session.pollBackgroundSummary());
+  session.nextStudents();
+  CHECK(session.studentOffset() == 3 && !session.selectStudent(1));
+  session.nextStudents();
+  auto second = session.selectStudent(1);
+  CHECK(second && second->student == "other" && !session.summary());
+  CHECK(!session.completeToday(late->seq, {}, &snap));
+  client.setStudent("other");
+  transport.queue.push_back({true, 200, payload});
+  CHECK(client.fetchToday(snap).error == ErrorKind::Protocol);
+  CHECK(transport.calls.back().url.find("today?student=other") != std::string::npos);
+  payload.replace(payload.find("demo_7"), 6, "other");
+  transport.queue.push_back({true, 200, payload});
+  transport.queue.push_back({true, 200, roster});
+  CHECK(client.fetchToday(snap).ok() && snap.student == "other");
+  CHECK(session.completeToday(second->seq, {}, &snap));
+  LessonResponse lesson;
+  transport.queue.push_back({true, 200, fixtures::kCardMathBeishida});
+  CHECK(client.fetchCard("math", lesson).error == ErrorKind::Protocol);
+  CHECK(transport.calls.back().url.find("cards?subject=math&student=other") != std::string::npos);
+  WriteResponse receipt;
+  const auto count = transport.calls.size();
+  CHECK(client.submitAnswer({"demo_7", 12, "2026-12-26"}, "q", 1, receipt).http_status == 409);
+  CHECK(transport.calls.size() == count);
+  transport.queue.push_back({true, 403, "{}"});
+  CHECK(client.submitAnswer(snap.version(), "q", 1, receipt).http_status == 403);
+  CHECK(transport.calls.back().url.find("answers?student=other") != std::string::npos);
+  CHECK(transport.calls.back().body.find("\"student\":\"other\"") != std::string::npos);
+  auto poll = session.pollBackgroundSummary();
+  CHECK(session.completeToday(poll->seq, {ErrorKind::Unauthorized, 403, "revoked"}, nullptr));
+  CHECK(!session.summary() && session.students().empty() && !session.openQuestions(""));
+  auto retry = session.refreshCurrent();
+  CHECK(retry && retry->roster_only && retry->student.empty());
+  client.setStudent("");
+  transport.queue.push_back({true, 200, roster});
+  CHECK(client.fetchToday(snap, true).ok());
+  CHECK(session.completeToday(retry->seq, {}, &snap));
+  CHECK(session.choosingStudent() && !session.summary());
+  CHECK(session.selectStudent(0)->student == "demo_7");
+}
+
+// Consume the opt-in Python integration test's synthetic responses, without
+// giving this executable any URL, credentials, or access to a family store.
+int VerifyFamilyWire(int choice) {
+  ScriptedTransport wire;
+  std::string line;
+  while (std::getline(std::cin, line)) wire.queue.push_back({true, 200, line});
+  if (wire.queue.size() != 12) return 2;
+  AcceleratorClient client(wire, "https://127.0.0.1:8744",
+                           AcceleratorClient::FamilyBackendRoutePrefix("child-1"));
+  client.setBearerToken("fixture");
+  SummarySnapshot initial;
+  CHECK(client.fetchToday(initial).ok());
+  CHECK(initial.family_roster && initial.students.size() == 2);
+  AcceleratorSession session;
+  auto req = session.openToday();
+  CHECK(session.completeToday(req->seq, {}, &initial));
+  session.showStudents();
+  if (g_fail) return 1;
+  auto selected = session.selectStudent(initial.students.front().id == initial.student ? 1 : 0);
+  if (!selected || selected->student == initial.student) return 1;
+  client.setStudent(selected->student);
+  SummarySnapshot other;
+  CHECK(client.fetchToday(other).ok());
+  CHECK(session.completeToday(selected->seq, {}, &other));
+  LessonResponse card, quiz, review;
+  WriteResponse saved, answer, pending;
+  auto cards = session.openCards("");
+  CHECK(cards && cards->student == other.student);
+  CHECK(client.fetchCard("", card).ok() && card.card);
+  CHECK(session.completeLesson(cards->seq, {}, &card));
+  if (!card.card) return 1;
+  client.setNextSubject("");
+  CHECK(client.submitCardReview(card.summary.version(), card.card->id, CardRating::Good, saved).ok());
+  // The server already accepted the card. Drop its acknowledgement at the
+  // session boundary, then fail one read and recover the authoritative state.
+  if (!session.flipCard()) return 1;
+  auto rating = session.rateCard(CardRating::Good);
+  if (!rating || rating->student != other.student) return 1;
+  std::optional<AsyncRequestSpec> follow;
+  CHECK(session.completeWrite(rating->seq, {ErrorKind::NetworkUncertain, 0, "lost"},
+                              nullptr, follow));
+  CHECK(!follow && session.writeUncertain() && !session.rateCard(CardRating::Good));
+  auto retry = session.openToday();
+  CHECK(retry && retry->student == other.student);
+  CHECK(session.completeToday(retry->seq, {ErrorKind::Network, 0, "offline"}, nullptr));
+  session.showStudents();
+  CHECK(session.writeUncertain() && !session.choosingStudent() && !session.selectStudent(0));
+  auto confirm = session.refreshCurrent();
+  CHECK(confirm && confirm->kind == AsyncOpKind::FetchToday && confirm->student == other.student);
+  SummarySnapshot recovered;
+  CHECK(client.fetchToday(recovered).ok());
+  CHECK(session.completeToday(confirm->seq, {}, &recovered));
+  CHECK(!session.writeUncertain() && recovered.revision == saved.summary.revision &&
+        recovered.earned == saved.summary.earned && recovered.student == other.student);
+  int writes = 0;
+  for (const auto& call : wire.calls) if (call.method == "POST") ++writes;
+  CHECK(writes == 1);
+  CHECK(client.fetchQuestion("", quiz).ok() && quiz.question);
+  if (!quiz.question) return 1;
+  CHECK(client.submitAnswer(quiz.summary.version(), quiz.question->id, choice, answer).ok());
+  CHECK(client.fetchCard("mistakes-0", review).ok() && review.card);
+  CHECK(client.submitCheckin(review.summary.version(), "math", MathCheckinMode::Hard, pending).ok());
+  CHECK(wire.queue.empty() && pending.summary.student == other.student);
+  return g_fail ? 1 : 0;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 3 && std::string(argv[1]) == "--family-wire") return VerifyFamilyWire(std::stoi(argv[2]));
+  TestFamilyRoster();
   TestBundledNextItem();
   TestTextAndFormulaFormatting();
   TestCodecBoundariesAndOptions();

@@ -376,6 +376,7 @@ def test_managed_family_roundtrip(monkeypatch, isolated_family_server):
         assert device.get(prefix + "today?student=" + third).status_code == 403
         assert device.get(prefix + "today?demo=7").status_code == 403
         a = device.get(prefix + "today?student=" + first).raise_for_status().json()
+        initial_second = device.get(prefix + "today?student=" + second).raise_for_status().json()
         b = device.get(prefix + "cards?student=" + second).raise_for_status().json()
         body = {key: b[key] for key in ("student", "revision", "today")}
         body.update(id=b["card"]["id"], rating="good", nextSubject="")
@@ -385,7 +386,9 @@ def test_managed_family_roundtrip(monkeypatch, isolated_family_server):
         assert saved["student"] == second and saved["revision"] == b["revision"] + 1
         assert device.post(path, json=body).status_code == 409
         assert device.get(prefix + "today?student=" + first).json() == a
-        assert device.get(prefix + "today?student=" + second).json()["revision"] == saved["revision"]
+        recovered = device.get(prefix + "today?student=" + second).raise_for_status().json()
+        assert recovered["revision"] == saved["revision"]
+        assert recovered["earned"] == saved["earned"]
 
         def submit(action, snapshot, item, **fields):
             payload = {key: snapshot[key] for key in ("student", "revision", "today")}
@@ -416,7 +419,19 @@ def test_managed_family_roundtrip(monkeypatch, isolated_family_server):
         assert pending["counts"]["offline"]["math"]["status"] == "pending"
         assert pending["earned"] == today["earned"]
         assert device.get(prefix + "today?student=" + first).json() == a
-        assert device.get(prefix + "today?student=" + second).json() == pending
+        current = device.get(prefix + "today?student=" + second).json()
+        assert current.pop("familyRoster") is True
+        assert current == pending
+
+        firmware_probe = os.getenv("CLAW4_TEST_ACCELERATOR_EXE")
+        if firmware_probe:
+            # Input order follows VerifyFamilyWire. Only synthetic study payloads
+            # cross this boundary, never the device or admin credentials.
+            frames = [a, roster, initial_second, roster, b, saved, recovered, roster,
+                      quiz, answered, review, pending]
+            encoded = "".join(json.dumps(frame, ensure_ascii=False) + "\n" for frame in frames)
+            subprocess.run([firmware_probe, "--family-wire", str(choice)], input=encoded.encode("utf-8"),
+                           timeout=20, check=True)
 
         reduced = admin("update", **{**issued["devices"][0], "students": [first], "defaultStudent": first})
         assert device.get(prefix + "today?student=" + second).status_code == 403

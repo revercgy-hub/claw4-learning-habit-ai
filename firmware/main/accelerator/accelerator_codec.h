@@ -12,6 +12,7 @@ namespace claw4::accelerator {
 constexpr std::size_t kMaxAcceleratorJsonBytes = 32 * 1024;
 constexpr std::size_t kMaxAcceleratorWriteBytes = 2048;
 
+bool DecodeStudentsResponse(std::string_view json, StudentRoster& out);
 bool DecodeSummaryResponse(std::string_view json, SummarySnapshot& out);
 bool DecodeCardsResponse(std::string_view json, LessonResponse& out);
 bool DecodeQuestionsResponse(std::string_view json, LessonResponse& out);
