@@ -493,6 +493,70 @@ void TestBundledNextItem() {
   }
 }
 
+void TestReviewReadAhead() {
+  LessonResponse lesson;
+  CHECK(DecodeCardsResponse(fixtures::kCardMathBeishida, lesson));
+  lesson.summary.family_roster = true;
+  lesson.summary.students = {{lesson.summary.student, "A", lesson.summary.grade}};
+  lesson.card->id = "mistake-0";
+  lesson.card->review = true;
+  AcceleratorSession base;
+  auto home = base.openToday();
+  CHECK(home && base.completeToday(home->seq, {}, &lesson.summary));
+  base.updateCacheClock(100, true);
+  auto early = base;
+  auto preview = early.prefetchReview();
+  CHECK(preview && preview->background && preview->subject == "mistakes-0" && !early.busy());
+  CHECK(preview && early.completeLesson(preview->seq, {}, &lesson));
+  auto second = early.openReview(false);
+  CHECK(early.reviewHit() && early.currentCard() && !early.cardFlipped());
+  CHECK(second && second->subject == "mistakes-1" && second->background && !early.busy());
+  auto first = base.openReview(false);
+  CHECK(first && base.completeLesson(first->seq, {}, &lesson));
+  auto read = base.prefetchReview();
+  CHECK(read && read->background && read->subject == "mistakes-1" && !base.busy());
+  if (!read) return;
+  CHECK(!base.prefetchReview() && !base.openReview(true));
+  CHECK(base.flipCard() && !base.rateCard(CardRating::Good));
+  lesson.card->id = "mistake-1";
+  auto ready = base;
+  CHECK(ready.completeLesson(read->seq, {}, &lesson));
+  CHECK(ready.currentCard()->id == "mistake-0" && ready.cardFlipped());
+  auto after = ready.openReview(true);
+  CHECK(ready.reviewHit() && ready.currentCard()->id == "mistake-1" && !ready.cardFlipped());
+  CHECK(after && after->background && after->subject == "mistakes-2" && !ready.busy());
+  auto joined = base;
+  CHECK(!joined.openReview(true) && joined.busy());
+  CHECK(joined.completeLesson(read->seq, {}, &lesson) && !joined.busy());
+  CHECK(joined.currentCard() && joined.currentCard()->id == "mistake-1");
+  for (int i = 0; i < 7; ++i) {
+    auto s = base;
+    auto stale = lesson;
+    if (i == 0) stale.summary.revision++;
+    if (i == 1) stale.summary.student = "sibling";
+    if (i == 2) stale.summary.today = "2026-12-27";
+    if (i == 3) stale.summary.semester_key = "8-2";
+    if (i == 4) stale.card->id = "mistake-2";
+    CHECK(s.completeLesson(read->seq, {}, &stale));
+    if (i == 5) s.updateCacheClock(60100,true);
+    if (i == 6) s.updateCacheClock(200,false);
+    auto retry = s.openReview(true);
+    CHECK(retry && !retry->background && retry->subject == "mistakes-1" && !s.reviewHit());
+  }
+  auto left = base;
+  CHECK(left.goBack() && !left.completeLesson(read->seq, {}, &lesson));
+  auto denied = base;
+  CHECK(denied.completeLesson(read->seq, {ErrorKind::Unauthorized,403,""},nullptr));
+  CHECK(!denied.summary() && !denied.currentCard());
+  auto failed = base;
+  CHECK(failed.completeLesson(read->seq, {ErrorKind::Network,0,""},nullptr));
+  CHECK(failed.currentCard() && failed.openReview(true));
+  auto last = base;
+  lesson.card.reset();
+  CHECK(last.completeLesson(read->seq, {}, &lesson));
+  CHECK(!last.openReview(true) && last.reviewHit() && !last.currentCard() && !last.busy());
+}
+
 void TestOfflineFamilyLesson() {
   LessonResponse quiz, card;
   CHECK(DecodeQuestionsResponse(fixtures::kQuestion3Options, quiz));
@@ -705,6 +769,7 @@ int VerifyFamilyWire(int choice) {
 
 int main(int argc, char** argv) {
   if (argc == 3 && std::string(argv[1]) == "--family-wire") return VerifyFamilyWire(std::stoi(argv[2]));
+  TestReviewReadAhead();
   TestOfflineFamilyLesson();
   TestFamilyRoster();
   TestBundledNextItem();

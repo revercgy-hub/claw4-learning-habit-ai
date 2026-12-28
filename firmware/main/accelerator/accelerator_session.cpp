@@ -4,7 +4,14 @@
 
 namespace claw4::accelerator {
 
+void AcceleratorSession::DropReview() {
+  review_seq_ = 0;
+  next_review_.reset();
+  review_hit_ = false;
+}
+
 void AcceleratorSession::ClearCache() {
+  DropReview();
   cached_.reset();
   draft_choice_.reset();
   draft_rating_.reset();
@@ -13,6 +20,7 @@ void AcceleratorSession::ClearCache() {
 }
 
 void AcceleratorSession::updateCacheClock(int64_t now_ms, bool date_valid) {
+  if (!date_valid || now_ms < cache_clock_ || now_ms >= review_deadline_) DropReview();
   date_valid_ = date_valid;
   if (cached_ && (!date_valid || now_ms < cache_clock_ || now_ms >= cache_deadline_)) {
     if (offline_) {
@@ -79,6 +87,7 @@ void AcceleratorSession::setAlarmActive(bool ringing) {
 AsyncRequestSpec AcceleratorSession::IssueRequest(AsyncOpKind kind,
                                                   bool background) {
   if (!background) {
+    DropReview();
     next_question_.reset();
     offline_ = false;
   }
@@ -346,7 +355,7 @@ std::optional<AsyncRequestSpec> AcceleratorSession::pollBackgroundSummary() {
     // holds a specific `{student, revision, today}`.
     return std::nullopt;
   }
-  if (background_seq_ != 0) return std::nullopt;
+  if (background_seq_ != 0 || review_seq_) return std::nullopt;
   return IssueRequest(AsyncOpKind::FetchToday, true);
 }
 
@@ -373,12 +382,53 @@ std::optional<AsyncRequestSpec> AcceleratorSession::selectSubject(
   return std::nullopt;
 }
 
+std::optional<AsyncRequestSpec> AcceleratorSession::prefetchReview() {
+  const bool first = mode_ == ScreenMode::Today;
+  if ((!first && !reviewingMistakes()) || choosing_student_ || require_selection_ || offline_ ||
+      busy_ || background_seq_ || alarm_active_ || write_uncertain_ || !date_valid_ ||
+      error_kind_ != ErrorKind::None || !summary_ || student_.empty() || student_ != summary_->student ||
+      (!first && (!card_ || card_->id != "mistake-" + std::to_string(review_index_) ||
+                  review_index_ >= 999999)) || review_seq_ || next_review_) return std::nullopt;
+  review_target_ = first ? 0 : review_index_+1;
+  AsyncRequestSpec req;
+  req.seq = review_seq_ = next_seq_++;
+  req.kind = AsyncOpKind::FetchCard;
+  req.background = true;
+  req.student = student_;
+  req.subject = "mistakes-" + std::to_string(review_target_);
+  review_deadline_ = cache_clock_ + 60000;
+  return req;
+}
+
 std::optional<AsyncRequestSpec> AcceleratorSession::openReview(bool advance) {
+  review_hit_ = false;
   if (busy_ || !configured_ || alarm_active_ || write_uncertain_) return std::nullopt;
   if (advance && (!reviewingMistakes() || !card_ || (!card_flipped_ && !card_->formula_unsupported)))
     return std::nullopt;
   review_index_ = advance ? review_index_ + 1 : 0;
-  return openCards("mistakes-" + std::to_string(review_index_));
+  const auto subject = "mistakes-" + std::to_string(review_index_);
+  if (review_index_ == review_target_ && !choosing_student_ && !require_selection_ &&
+      date_valid_ && summary_ && cache_clock_ < review_deadline_) {
+    if (next_review_) {
+      const auto& s = next_review_->summary;
+      if (s.student == student_ && s.student == summary_->student && s.today == summary_->today &&
+          s.revision == summary_->revision && s.grade == summary_->grade &&
+          s.semester_key == summary_->semester_key) {
+        // Reuse normal lesson transitions, including draft and filter cleanup.
+        auto cached = std::move(next_review_);
+        const auto req = openCards(subject);
+        if (!req || !completeLesson(req->seq, {}, cached.get())) return std::nullopt;
+        review_hit_ = true;
+        return prefetchReview();
+      }
+    } else if (review_seq_) {
+      // The read is already queued. Promote it instead of issuing a duplicate GET.
+      const auto seq = review_seq_;
+      if (openCards(subject)) active_seq_ = seq;
+      return std::nullopt;
+    }
+  }
+  return openCards(subject);
 }
 
 bool AcceleratorSession::flipCard() {
@@ -550,6 +600,22 @@ bool AcceleratorSession::completeToday(uint64_t seq, const ApiOutcome& outcome,
 
 bool AcceleratorSession::completeLesson(uint64_t seq, const ApiOutcome& outcome,
                                         const LessonResponse* lesson) {
+  if (seq && seq == review_seq_) {
+    review_seq_ = 0;
+    if (outcome.error == ErrorKind::Unauthorized) {
+      ApplyFailure(outcome);
+    } else if (outcome.ok() && lesson && !lesson->question && summary_ &&
+               (reviewingMistakes() || mode_ == ScreenMode::Today) && !choosing_student_ &&
+               date_valid_ && cache_clock_ < review_deadline_ &&
+               lesson->summary.student == student_ && lesson->summary.today == summary_->today &&
+               lesson->summary.revision == summary_->revision && lesson->summary.grade == summary_->grade &&
+               lesson->summary.semester_key == summary_->semester_key &&
+               (!lesson->card || (lesson->card->grade == summary_->grade && lesson->card->review &&
+                lesson->card->id == "mistake-" + std::to_string(review_target_)))) {
+      next_review_ = std::make_shared<LessonResponse>(*lesson);
+    }
+    return true;
+  }
   if (!busy_ || seq != active_seq_ ||
       (active_op_ != AsyncOpKind::FetchCard &&
        active_op_ != AsyncOpKind::FetchQuestion)) {

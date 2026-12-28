@@ -119,6 +119,8 @@ class AcceleratorSession {
   std::optional<AsyncRequestSpec> selectSubject(const std::string& subject);
   bool reviewingMistakes() const { return mode_ == ScreenMode::Cards && subject_filter_.rfind("mistakes-", 0) == 0; }
   std::optional<AsyncRequestSpec> openReview(bool advance);
+  std::optional<AsyncRequestSpec> prefetchReview();
+  bool reviewHit() const { return review_hit_; }
   bool flipCard();
   std::optional<AsyncRequestSpec> rateCard(CardRating rating);
 
@@ -156,6 +158,12 @@ class AcceleratorSession {
 
   bool from_checkin_ = false;
   unsigned review_index_ = 0;
+  unsigned review_target_ = 0;
+  uint64_t review_seq_ = 0;
+  int64_t review_deadline_ = 0;
+  bool review_hit_ = false;
+  std::shared_ptr<LessonResponse> next_review_;
+  void DropReview();
   void ClearCache();
   bool CacheMatches(const SummarySnapshot& summary) const;
   void Remember(const LessonResponse& lesson);

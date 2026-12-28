@@ -84,6 +84,7 @@ struct Runtime {
   application::LearningVoiceCommands commands{coordinator, reminders};
   accelerator::AcceleratorSession accel;
   bool show_accelerator = true;
+  bool learning_open = false;
   int64_t next_accel_poll_ms = 0;
   domain::TaskId selection{"math"};
   domain::SessionId cue_session;
@@ -407,6 +408,7 @@ void Handle(Tap tap) {
       lvgl_port_unlock();
     }
   } else if (tap == Tap::ShowAccelerator) {
+    r.learning_open = true;
     r.show_accelerator = r.paired;
     if (r.paired && !r.accel.busy()) {
       DispatchAcceleratorSpec(r, r.accel.openToday());
@@ -467,6 +469,7 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
   if (!runtime) return;
   auto& r = *runtime;
   if (act == v6::AcceleratorUiAction::CloseLearningPanel) {
+    r.learning_open = false;
     r.commands.cancelConfirmation();
     r.confirming = r.voice_confirmation = false;
     return;
@@ -505,8 +508,14 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
         spec = r.accel.refreshCurrent();
       }
       break;
-    case Act::OpenReview: spec = r.accel.openReview(false); break;
-    case Act::NextReview: spec = r.accel.openReview(true); break;
+    case Act::OpenReview:
+      spec = r.accel.openReview(false);
+      ESP_LOGI(kTag, "REVIEW_FIRST hit=%d", int(r.accel.reviewHit()));
+      break;
+    case Act::NextReview:
+      spec = r.accel.openReview(true);
+      ESP_LOGI(kTag, "REVIEW_PREFETCH hit=%d", int(r.accel.reviewHit()));
+      break;
     case Act::OpenCards:
       spec = r.accel.openCards(r.accel.subjectFilter());
       break;
@@ -590,12 +599,17 @@ void HandleAcceleratorComplete(const v6::AcceleratorAsyncResult& res) {
   auto& r = *runtime;
   std::optional<accelerator::AsyncRequestSpec> follow_up;
   if (res.kind == accelerator::AsyncOpKind::FetchToday) {
-    r.accel.completeToday(res.seq, res.outcome,
-                          res.summary ? &*res.summary : nullptr);
+    const bool accepted = r.accel.completeToday(res.seq, res.outcome,
+                                                 res.summary ? &*res.summary : nullptr);
+    if (accepted && res.outcome.ok() && r.learning_open && r.show_accelerator &&
+        r.accel.mode() == accelerator::ScreenMode::Today) follow_up = r.accel.prefetchReview();
   } else if (res.kind == accelerator::AsyncOpKind::FetchCard ||
              res.kind == accelerator::AsyncOpKind::FetchQuestion) {
-    r.accel.completeLesson(res.seq, res.outcome,
-                           res.lesson ? &*res.lesson : nullptr);
+    const bool foreground = r.accel.busy();
+    const bool accepted = r.accel.completeLesson(res.seq, res.outcome,
+                                                  res.lesson ? &*res.lesson : nullptr);
+    if (accepted && foreground && res.outcome.ok() && res.kind == accelerator::AsyncOpKind::FetchCard)
+      follow_up = r.accel.prefetchReview();
   } else {
     r.accel.completeWrite(res.seq, res.outcome,
                           res.write_res ? &*res.write_res : nullptr, follow_up);
