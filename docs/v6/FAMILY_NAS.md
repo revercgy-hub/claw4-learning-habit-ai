@@ -25,7 +25,7 @@ ssh codex@192.168.3.100 'bash /vol2/1008/docker/claw4-learning-validation-202611
 
 - 8744 的 app.lan_validation 只供合成档案。严禁将其切到正式家庭数据。开发后端含测试家长身份，不能直接开放为生产网关。
 - 家庭代理代码使用既有设备挑战鉴权与实时 child 绑定。CLAW4_ACCELERATOR_CHILD_ID 是代理所绑定的家庭身份。CLAW4_ACCELERATOR_STUDENTS 可显式列出该身份允许使用的加速器学生 ID，以逗号分隔，首项为默认。它和加速器端家长授权取交集。未设置时只用加速器默认学生，拒绝 students 与显式选择。不得同时启用合成名单。代理的 BASE_URL、TOKEN 和 CA_FILE 均采用 CLAW4_ACCELERATOR_ 前缀，只在受保护的服务端配置。
-- 家庭身份映射已在本机临时环境验证。下一步固件从 GET students 获取名单，选择后 GET 和 POST 均带 student，POST 的 JSON 也须一致。切换时清除预取、旧回执和未提交选择。403 清除本地选择，409 刷新后让用户重新确认。不要改用 demo 参数访问正式学生。
+- 家庭身份映射已在本机临时环境验证。[动态名单固件](M2_LA_10_STUDENTS.md)已编译，待部署验收。固件从 GET students 获取名单，选择后 GET 和 POST 均带 student，POST 的 JSON 也须一致。切换时清除预取、旧回执和未提交选择。403 清除本地选择，409 刷新后让用户重新确认。不要改用 demo 参数访问正式学生。
 
 ## M2-LA-10 家庭授权复跑（2026-12-28，按 NAS 时钟）
 
