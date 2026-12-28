@@ -272,7 +272,10 @@ void Refresh() {
   auto& r = *runtime;
   if (r.paired) r.RefreshConnection();
   r.accel.setAlarmActive(Claw4TimerPreviewIsRinging());
-  if (r.paired && r.worker_started && r.show_accelerator &&
+  // The worker starts before Wi-Fi. A failed first fetch blocks background
+  // polling, so wait for an authenticated snapshot before auto-loading.
+  // Explicit taps still call openToday() independently.
+  if (r.paired && r.worker_started && r.backend_authorized && r.show_accelerator &&
       r.clock.monotonicMs() >= r.next_accel_poll_ms) {
     r.next_accel_poll_ms = r.clock.monotonicMs() + 30'000;
     if (!r.accel.summary().has_value() && !r.accel.busy() &&
