@@ -25,5 +25,43 @@ ssh codex@192.168.3.100 'bash /vol2/1008/docker/claw4-learning-validation-202611
 
 - 8744 的 app.lan_validation 只供合成档案。严禁将其切到正式家庭数据。开发后端含测试家长身份，不能直接开放为生产网关。
 - 家庭代理代码使用既有设备挑战鉴权与实时 child 绑定。CLAW4_ACCELERATOR_CHILD_ID 是代理所绑定的家庭身份。CLAW4_ACCELERATOR_STUDENTS 可显式列出该身份允许使用的加速器学生 ID，以逗号分隔，首项为默认。它和加速器端家长授权取交集。未设置时只用加速器默认学生，拒绝 students 与显式选择。不得同时启用合成名单。代理的 BASE_URL、TOKEN 和 CA_FILE 均采用 CLAW4_ACCELERATOR_ 前缀，只在受保护的服务端配置。
-- 下一阶段先在隔离环境验证家庭身份映射。固件从 GET students 获取名单，选择后 GET 和 POST 均带 student，POST 的 JSON 也须一致。切换时清除预取、旧回执和未提交选择。403 清除本地选择，409 刷新后让用户重新确认。不要改用 demo 参数访问正式学生。
-- 本轮已通过 88 项后端、279 项 V6 主机测试。NAS 验证了测试服务启停、TLS、未认证拒绝及禁止访问全量档案。未进行新一轮真机交互、刷机或正式家庭配对。
+- 家庭身份映射已在本机临时环境验证。下一步固件从 GET students 获取名单，选择后 GET 和 POST 均带 student，POST 的 JSON 也须一致。切换时清除预取、旧回执和未提交选择。403 清除本地选择，409 刷新后让用户重新确认。不要改用 demo 参数访问正式学生。
+
+## M2-LA-10 家庭授权复跑（2026-12-28，按 NAS 时钟）
+
+**CODE** 从 Claw4 `096895f` 与 [学习加速器 `a6acf48`](https://github.com/revercgy-hub/learning-accelerator/commit/a6acf48b8e056499041631ff0eae928b31bad348) 开始。新增 [test_managed_family_roundtrip](../../backend/tests/test_accelerator_proxy.py)。使用测试数据库、FastAPI TestClient 和回环地址上实际运行的 Next.js，临时生成家长 PIN、设备凭据和三个合成档案。临时实例退出后清理数据。不要指向正式实例或提供正式凭据。
+
+在 Claw4 仓库根目录运行，使用安装好后端测试依赖的 Python，以及 Node.js 24.22.3。示例假定加速器工作树在同级 accelerator10。未设置测试路径时仅跳过此跨仓用例。
+
+```powershell
+$env:CLAW4_TEST_ACCELERATOR_REPO = (Resolve-Path ../accelerator10).Path
+Push-Location $env:CLAW4_TEST_ACCELERATOR_REPO
+try {
+    npm.cmd ci --prefer-offline --no-audit --no-fund
+    if ($LASTEXITCODE) { throw 'npm ci failed' }
+    npm.cmd run build
+    if ($LASTEXITCODE) { throw 'Next build failed' }
+    node scripts/verify-claw4.mjs
+    if ($LASTEXITCODE) { throw 'accelerator checks failed' }
+} finally { Pop-Location }
+python -m pytest -q backend/tests
+python -m unittest discover -s tools/v6 -p 'test_*.py'
+```
+
+**HOST** 后端 89 通过（含跨仓用例，1 条 Starlette 弃用警告），V6 279 通过。加速器独立验证通过，包括家长 PIN、并发提交、重启撤权与备份恢复、15 张卡、20 道题和 80 币。
+
+| 本机跨仓场景 | 已验证结果 |
+|---|---|
+| 家长授权 3 人，代理允许 2 人 | 仅显示交集，按代理默认学生访问，越界和 demo 均返回 403 |
+| 切到第二人评分、故意答错、查看错题正反面、数学打卡 | 回执版本递增，错题仅本学生可见，待审未加币，第一人今日记录不变 |
+| 请求与正文学生不一致、重复提交 | 返回 409，重新读取与成功回执一致 |
+| 家长收窄到第一人 | 第二人读写均为 403，默认学生为空，不自动转写第一人 |
+| 轮换、撤销凭据 | 旧凭据 401，新凭据可读，撤销后 401 |
+
+**NAS 接口** 既有 8744 合成代理经 TLS 和挑战鉴权，按九、七、八、九顺序读取 today、cards、questions，12 次均为 200，学期为 9-1、7-1、8-1、9-1。未认证 401，越界 demo=6 返回 403，设备入口 /api/store 返回 404。家庭授权用例仅运行在本机，未部署到 NAS。
+
+**BUILD** 加速器 Next.js 构建通过。沿用现有设备固件，未重新构建 ESP32-P4、刷机或改变配对。
+
+**DEVICE 待验收** COM3 只读 420 秒（08:21–08:28），92,530 字节。LEARNING_ENTRY、ACCEL_DONE、RINGER active、Guru Meditation、Stack protection 与 Backtrace 均为 0。九、七、八年级合成档案版本前后分别为 3、37、4，当日评分、答题、获得币和待审均无变化。未取得屏幕操作反馈，不能据此确认真机切换、提交、长稳或闹钟抢占。下次按本文上方步骤，在操作者就位后启动测试窗口，优先完成切换、提交、退出再进和回切核对。
+
+**收尾** NAS 测试监听数 0/5 → 5/5 → 0/5，控制脚本确认保留配对数据。两个常驻容器运行中。未上传串口原文或任何凭据，未使用正式学生档案。
