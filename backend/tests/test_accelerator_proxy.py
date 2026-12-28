@@ -2,6 +2,13 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
 
 import httpx
 import pytest
@@ -283,3 +290,145 @@ def test_explicit_family_student_mapping(monkeypatch):
         assert seen[-1].url.params["subject"] == "math"
         assert client.post(prefix+"answers?student=beta", headers=h, json={"student":"beta"}).status_code == 200
         assert seen[-1].url.params["student"] == "beta"
+
+
+@pytest.fixture
+def isolated_family_server():
+    # Opt-in. A built checkout is required, never a URL or an existing data path.
+    checkout = os.getenv("CLAW4_TEST_ACCELERATOR_REPO")
+    if not checkout:
+        pytest.skip("set CLAW4_TEST_ACCELERATOR_REPO to a built test checkout")
+    root = Path(checkout).resolve()
+    assert (root / ".next/BUILD_ID").is_file()
+    with tempfile.TemporaryDirectory(prefix="claw4-auth-") as data:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAW4_", "MINXUE_"))}
+        env.update(MINXUE_DATA_DIR=data, CLAW4_TOKEN="", CLAW4_CHILD_ID="",
+                   CLAW4_REQUIRE_STORE="0", NEXT_TELEMETRY_DISABLED="1")
+        process = subprocess.Popen(
+            ["node", "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", str(port)],
+            cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as server:
+                for _ in range(100):
+                    assert process.poll() is None
+                    try:
+                        if server.get("/").is_success:
+                            break
+                    except httpx.ConnectError:
+                        pass
+                    time.sleep(0.15)
+                else:
+                    pytest.fail("temporary accelerator did not start")
+                assert process.poll() is None
+                yield server
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+def test_managed_family_roundtrip(monkeypatch, isolated_family_server):
+    from app.lan_validation import app as gateway
+
+    server = isolated_family_server
+    pin = str(1000 + secrets.randbelow(9000))
+
+    def admin(action, **fields):
+        response = server.post("/api/claw4-admin", headers={"X-Claw4-Admin": "1"},
+                               json={"pin": pin, "action": action, **fields})
+        return response.raise_for_status().json()
+
+    def create(name):
+        response = server.post("/api/store", json={"action": "create", "profile": {"name": name}})
+        return response.raise_for_status().json()["childrenOrder"][-1]
+
+    first = server.get("/api/store").raise_for_status().json()["childrenOrder"][0]
+    second, third = create("Test B"), create("Test C")
+    server.post("/api/store", json={"action": "settings", "newPin": pin}).raise_for_status()
+    issued = admin("create", name="Test device", students=[first, second, third], defaultStudent=first)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("CLAW4_VALIDATION_ACCELERATOR", "1")
+    monkeypatch.delenv("CLAW4_SYNTHETIC_ROSTER", raising=False)
+    monkeypatch.delenv("CLAW4_ACCELERATOR_CA_FILE", raising=False)
+    monkeypatch.setenv("CLAW4_ACCELERATOR_BASE_URL", str(server.base_url))
+    monkeypatch.setenv("CLAW4_ACCELERATOR_CHILD_ID", "child-1")
+    monkeypatch.setenv("CLAW4_ACCELERATOR_STUDENTS", f"{second},{first}")
+    monkeypatch.setenv("CLAW4_ACCELERATOR_TOKEN", issued["token"])
+    prefix = "/api/v1/children/child-1/accelerator/"
+    with TestClient(app) as local:
+        auth = _register_pair_and_auth(local)
+    with TestClient(gateway) as device:
+        assert device.get(prefix + "students").status_code == 401
+        device.headers["Authorization"] = "Bearer " + auth
+        assert device.get("/api/store").status_code == 404
+        roster = device.get(prefix + "students").raise_for_status().json()
+        assert roster["defaultStudent"] == second
+        assert {s["student"] for s in roster["students"]} == {first, second}
+        assert device.get(prefix + "today").json()["student"] == second
+        assert device.get(prefix + "today?student=" + third).status_code == 403
+        assert device.get(prefix + "today?demo=7").status_code == 403
+        a = device.get(prefix + "today?student=" + first).raise_for_status().json()
+        b = device.get(prefix + "cards?student=" + second).raise_for_status().json()
+        body = {key: b[key] for key in ("student", "revision", "today")}
+        body.update(id=b["card"]["id"], rating="good", nextSubject="")
+        path = prefix + "cards/review?student=" + second
+        assert device.post(path, json={**body, "student": first}).status_code == 409
+        saved = device.post(path, json=body).raise_for_status().json()
+        assert saved["student"] == second and saved["revision"] == b["revision"] + 1
+        assert device.post(path, json=body).status_code == 409
+        assert device.get(prefix + "today?student=" + first).json() == a
+        assert device.get(prefix + "today?student=" + second).json()["revision"] == saved["revision"]
+
+        def submit(action, snapshot, item, **fields):
+            payload = {key: snapshot[key] for key in ("student", "revision", "today")}
+            payload.update(id=item, **fields)
+            url = prefix + action + "?student=" + second
+            receipt = device.post(url, json=payload).raise_for_status().json()
+            assert receipt["student"] == second
+            assert receipt["revision"] == snapshot["revision"] + 1
+            assert device.post(url, json=payload).status_code == 409
+            return receipt
+
+        quiz = device.get(prefix + "questions?student=" + second).raise_for_status().json()
+        question = quiz["question"]
+        assert "correctOptionIndex" not in question
+        # Only the isolated fixture uses the answer key to force a mistake.
+        key = server.get("/api/questions", params={"ids": question["id"]}).json()["items"][0]
+        choice = (key["correctOptionIndex"] + 1) % len(question["options"])
+        answered = submit("answers", quiz, question["id"], choice=choice, nextSubject="")
+        assert answered["result"]["correct"] is False
+        mistakes = prefix + "cards?subject=mistakes-0&student="
+        review = device.get(mistakes + second).raise_for_status().json()
+        assert question["stem"] in review["card"]["front"]
+        assert key["options"][key["correctOptionIndex"]] in review["card"]["back"]
+        assert review["revision"] == answered["revision"]
+        assert "card" not in device.get(mistakes + first).raise_for_status().json()
+        today = device.get(prefix + "today?student=" + second).raise_for_status().json()
+        pending = submit("checkin", today, "math", mode="hard")
+        assert pending["counts"]["offline"]["math"]["status"] == "pending"
+        assert pending["earned"] == today["earned"]
+        assert device.get(prefix + "today?student=" + first).json() == a
+        assert device.get(prefix + "today?student=" + second).json() == pending
+
+        reduced = admin("update", **{**issued["devices"][0], "students": [first], "defaultStudent": first})
+        assert device.get(prefix + "today?student=" + second).status_code == 403
+        assert device.post(path, json=body).status_code == 403
+        remaining = device.get(prefix + "students").raise_for_status().json()
+        assert [s["student"] for s in remaining["students"]] == [first]
+        assert remaining["defaultStudent"] is None
+        assert device.get(prefix + "today").status_code == 403
+        assert device.get(prefix + "today?student=" + first).json() == a
+        rotated = admin("rotate", **reduced["devices"][0])
+        assert device.get(prefix + "students").status_code == 401
+        monkeypatch.setenv("CLAW4_ACCELERATOR_TOKEN", rotated["token"])
+        assert device.get(prefix + "today?student=" + first).status_code == 200
+        admin("revoke", **rotated["devices"][0])
+        assert device.get(prefix + "today?student=" + first).status_code == 401
