@@ -1,9 +1,17 @@
 #include "learning_pairing.h"
 
+#if __has_include("learning_family.inc")
+#define CLAW4_LEARNING_USB_PAIRING 1
+#endif
+
 #if defined(CLAW4_LEARNING_USB_PAIRING) || __has_include("learning_existing_pairing.inc")
 #include "learning_lan_ca.inc"
 #ifdef CLAW4_LEARNING_USB_PAIRING
+#if __has_include("learning_family.inc")
+#include "learning_family.inc"
+#else
 #include "learning_usb_pairing.inc"
+#endif
 #else
 #include "learning_existing_pairing.inc"
 #endif
@@ -22,7 +30,11 @@
 #include "psa/crypto.h"
 
 namespace {
+#if __has_include("learning_family.inc")
+constexpr char kNamespace[] = "family_cfg";
+#else
 constexpr char kNamespace[] = "learning_cfg";
+#endif
 constexpr char kKey[] = "v6_pairing";
 constexpr char kHex[] = "0123456789abcdef";
 constexpr size_t kMaxFrame = 8 + 36 + 1 + 128 + 1 + 64 + 1;
@@ -166,7 +178,11 @@ bool Claw4LearningPairingPending() { return false; }
 claw4::sync::ProvisionedBackendConfig Claw4LearningPairingRead(bool& allow_legacy) {
   claw4::sync::ProvisionedBackendConfig config;
   const auto result = Load(config);
+#if __has_include("learning_family.inc")
+  allow_legacy = false;
+#else
   allow_legacy = result == Read::Missing;
+#endif
   return result == Read::Ready ? config : claw4::sync::ProvisionedBackendConfig{};
 }
 #else

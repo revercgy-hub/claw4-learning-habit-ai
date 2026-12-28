@@ -2,7 +2,7 @@
 
 ## 可直接发给开发 AI 的指令
 
-> 拉取 revercgy-hub/claw4-learning-habit-ai 和 revercgy-hub/learning-accelerator 的最新 main，读取 Claw4 的 docs/v6/FAMILY_NAS.md、V6_TASK_BOARD.md 和 Issue #1。先检查 NAS 状态，再按文档启动 8744 隔离环境，续做 M2-LA-10 真机验收与家庭身份映射联调。仅用合成档案，结束后停止测试服务。禁止擅自刷机、修改配对、切换真实学生或发布。
+> 拉取 revercgy-hub/claw4-learning-habit-ai 和 revercgy-hub/learning-accelerator 的最新 main，读取 Claw4 的 docs/v6/FAMILY_NAS.md、V6_TASK_BOARD.md 和 Issue #1。先核对部署分支和 NAS 状态。8744 已用于正式家庭同步，不得把它当测试环境或停止该服务。M2-LA-10 自动回归仅使用独立端口和合成档案。禁止擅自刷机、修改配对、切换真实学生或发布。
 
 ## 获取代码
 

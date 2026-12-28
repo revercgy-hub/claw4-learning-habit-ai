@@ -1,5 +1,13 @@
 # V6 唯一阶段看板
 
+## 2026-12-29 · M2-LA-10 家庭设备同步
+
+8744 已切换到正式家庭网关。旧体验实例暂停，旧记录和配对保留。自动回归不得向正式入口提交测试答案。参见 [运行说明](FAMILY_NAS.md) 与 [P4 构建证据](M2_LA_10_FAMILY_LIVE_BUILD.json)。
+
+- 主机 281 项、后端 89 项及加速器 C++ 测试通过。两份授权档案的今日、闪卡、题目、错题共 8 次读取均为 200。未认证和越权请求被拒绝。
+- 真机仅写 ota_0，整包 MD5 通过。写应用前后另外 7 个区域摘要一致。随后独立 USB 配对保存，设备挑战、认证、今日及名单返回 200。
+- 仍需家长对照网页验收真机学习操作。正式接口缺月历字段。未合并体验成绩，未发布。
+
 ## 当前专项 · 学习加速器在线联调
 
 [启动指令](START_HERE.md) · [任务与验收](https://github.com/revercgy-hub/claw4-learning-habit-ai/issues/1) · [原交付报告](https://github.com/revercgy-hub/claw4-learning-habit-ai/issues/1#issuecomment-8109068250)

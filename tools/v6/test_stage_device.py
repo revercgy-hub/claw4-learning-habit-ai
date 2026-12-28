@@ -18,6 +18,27 @@ from stage_device import (M1_AFE_DIAG_PATCHES, M1_ENDPOINT_PATCHES, NVS_ERASE_AN
 from build_device import verify_m1_endpoint_sources
 
 
+class FamilyPairingTests(unittest.TestCase):
+    def test_family_pairing_is_exclusive(self):
+        for opts in ({}, {"learning_lan_ca": True, "existing_pairing_sha256": "1"*64},
+                     {"learning_lan_ca": True, "learning_usb_pairing_sha256": "2"*64}):
+            with self.assertRaisesRegex(ValueError, "exclusive"):
+                stage(None, None, family_pairing_sha256="a"*64, **opts)
+
+    def test_only_pinned_digest_is_staged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dest = Path(directory)
+            core = dest / "main/claw4_learning_core"
+            core.mkdir(parents=True)
+            with self.assertRaises(ValueError):
+                stage_device.stage_family_pairing(dest, "not-a-digest")
+            meta = stage_device.stage_family_pairing(dest, "a"*64)
+            data = (core / "learning_family.inc").read_bytes()
+            self.assertIn(b"a"*64, data)
+            self.assertEqual(meta, {"include_sha256": hashlib.sha256(data).hexdigest()})
+            self.assertEqual(len(list(core.iterdir())), 1)
+
+
 class TimerPreviewStageTests(unittest.TestCase):
     def test_only_preview_core_is_staged_with_validated_lan_time_hook(self):
         with tempfile.TemporaryDirectory() as directory:

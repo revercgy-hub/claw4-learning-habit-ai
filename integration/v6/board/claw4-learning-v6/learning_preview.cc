@@ -78,7 +78,11 @@ struct Runtime {
   time::TimeAuthority calendar{clock, "local-preview"};
   NoReminderStorage reminder_store;
   reminder::ReminderCore reminders{{}, reminder_store, calendar};
+#if __has_include("learning_family.inc")
+  metalio::NvsOutboxStorage storage{paired ? "family_study" : "family_off"};
+#else
   metalio::NvsOutboxStorage storage{paired ? "claw4_v6study" : "claw4_v6demo"};
+#endif
   domain::DomainReducer reducer;
   application::AppCoordinator coordinator{storage, reducer, {.allow_baseline_rebase = false}};
   application::LearningVoiceCommands commands{coordinator, reminders};

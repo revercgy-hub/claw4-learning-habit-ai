@@ -842,6 +842,14 @@ def stage_existing_pairing(destination, digest):
     return {'include_sha256': hashlib.sha256(include.read_bytes()).hexdigest()}
 
 
+def stage_family_pairing(destination, digest):
+    if not re.fullmatch(r'[a-f0-9]{64}', digest):
+        raise ValueError("Invalid family pairing digest")
+    include = destination / 'main/claw4_learning_core/learning_family.inc'
+    include.write_bytes(f'constexpr char kLearningPairingSha256[] = "{digest}";\n'.encode('ascii'))
+    return {'include_sha256': hashlib.sha256(include.read_bytes()).hexdigest()}
+
+
 def stage_learning_usb_pairing(destination, digest):
     include = destination / 'main/claw4_learning_core/learning_usb_pairing.inc'
     include.write_bytes(f'constexpr char kLearningPairingSha256[] = "{digest}";\n'.encode('ascii'))
@@ -853,7 +861,12 @@ def stage_learning_usb_pairing(destination, digest):
 
 def stage(upstream, destination, variant='m0', m1_input_diagnostics=False, timer_preview=False,
           learning_preview=False, learning_lan_ca=None, learning_lan_origin=None,
-          learning_usb_pairing_sha256=None, existing_pairing_sha256=None):
+          learning_usb_pairing_sha256=None, existing_pairing_sha256=None,
+          family_pairing_sha256=None):
+    if family_pairing_sha256 is not None and (
+            not learning_lan_ca or learning_usb_pairing_sha256 is not None or
+            existing_pairing_sha256 is not None or not re.fullmatch(r'[a-f0-9]{64}', family_pairing_sha256)):
+        raise ValueError("Family pairing requires dedicated TLS and exclusive pairing")
     if existing_pairing_sha256 is not None and (
             not learning_lan_ca or learning_usb_pairing_sha256 is not None or
             not re.fullmatch(r'[a-f0-9]{64}', existing_pairing_sha256)):
@@ -953,6 +966,8 @@ def stage(upstream, destination, variant='m0', m1_input_diagnostics=False, timer
         manifest['learning_core_sha256'] = learning_inputs
     if learning_lan_ca:
         manifest['learning_lan_tls'] = stage_learning_lan_ca(destination, learning_lan_ca, learning_lan_origin)
+    if family_pairing_sha256:
+        manifest['family_pairing'] = stage_family_pairing(destination, family_pairing_sha256)
     if existing_pairing_sha256:
         manifest['existing_pairing'] = stage_existing_pairing(destination, existing_pairing_sha256)
     if learning_usb_pairing_sha256:
@@ -975,7 +990,9 @@ if __name__ == '__main__':
     parser.add_argument('--learning-lan-origin')
     parser.add_argument('--learning-usb-pairing-sha256', help='Enable validation USB pairing for this frame digest')
     parser.add_argument('--existing-pairing-sha256', help='Read-only validation of an existing paired device')
+    parser.add_argument('--family-pairing-sha256', help='Pin a family USB frame with independent NVS storage')
     args = parser.parse_args()
     stage(args.upstream.resolve(), args.destination.resolve(), args.variant,
           args.m1_input_diagnostics, args.timer_preview, args.learning_preview,
-          args.learning_lan_ca, args.learning_lan_origin, args.learning_usb_pairing_sha256, args.existing_pairing_sha256)
+          args.learning_lan_ca, args.learning_lan_origin, args.learning_usb_pairing_sha256, args.existing_pairing_sha256,
+          args.family_pairing_sha256)

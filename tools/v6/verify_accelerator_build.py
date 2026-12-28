@@ -77,6 +77,15 @@ def verify(source, ca, origin, live_table):
     elf = digest(build / "xiaozhi.elf")
     require(data[:1] == b"\xe9" and data[176:208].hex() == elf, "App and ELF differ")
     require(public in data and origin.encode() in data and b"ACCEL_DONE" in data, "Missing worker/TLS")
+    if "family_pairing" in stage:
+        include = core / "learning_family.inc"
+        require("existing_pairing" not in stage and
+                digest(include) == stage["family_pairing"]["include_sha256"] and
+                include.read_bytes().split(b'"')[1] in data and
+                all(tag in data for tag in (b"family_cfg", b"family_study", b"LEARNING_PAIRING_READY"))
+                and b"claw4_v6study" not in data, "Family storage or provisioning mismatch")
+    else:
+        require(not (core / "learning_family.inc").exists(), "Unexpected family pairing")
     if "existing_pairing" in stage:
         include = core / "learning_existing_pairing.inc"
         require(digest(include) == stage["existing_pairing"]["include_sha256"]
