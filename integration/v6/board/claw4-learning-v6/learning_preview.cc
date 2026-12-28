@@ -643,7 +643,7 @@ lv_obj_t* Button(lv_obj_t* parent, const char* title, Tap tap,
 void Claw4LearningPreviewSetup(lv_obj_t* parent) {
   Claw4LearningPairingBegin();
   if (host_panel || !lvgl_port_lock(1000)) return;
-  auto* entry = Claw4UiShortcut(parent, 370, "学习打卡", MATERIAL_SYMBOLS_EDIT_SQUARE, 0xE7F6EC, 0xBFE6D2);
+  auto* entry = Claw4UiShortcut(parent, 370, "学习打卡", study_art::Icon::Reader);
 #ifdef CLAW4_FAMILY_SMOKE
   smoke_entry = entry;
 #endif

@@ -24,6 +24,7 @@
 #include "accelerator/accelerator_codec.h"
 #include "accelerator/accelerator_session.h"
 #include "accelerator_lvgl_view.h"
+#include "study_art.h"
 #include "preview_pages.h"
 #include "fakes/synthetic_accelerator_fixtures.h"
 
@@ -315,6 +316,31 @@ int main(int argc, char** argv) {
 
   using namespace claw4::accelerator;
   using namespace claw4::v6;
+
+  // The device's status and speech chrome is simulated. Use the real four
+  // shortcut constructors and geometry, including their click targets.
+  auto* home = lv_obj_create(scr);
+  lv_obj_remove_style_all(home);
+  lv_obj_set_size(home, 720, 720);
+  lv_obj_set_style_bg_color(home, lv_color_hex(0xF3F9F7), LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(home, LV_OPA_COVER, LV_PART_MAIN);
+  auto home_text = [&](const char* text, int x, int y) {
+    auto* l = lv_label_create(home);
+    StyleChineseFont(l, 256);
+    lv_label_set_text(l, text);
+    lv_obj_set_style_text_color(l, lv_color_hex(0x12584F), LV_PART_MAIN);
+    lv_obj_set_pos(l, x, y);
+  };
+  home_text("已连接", 328, 28);
+  using study_art::Icon;
+  study_art::shortcut(home, 26, Icon::Tomato, "番茄时钟", StyleChineseFont, nullptr);
+  study_art::shortcut(home, 370, Icon::Reader, "学习打卡", StyleChineseFont, nullptr);
+  study_art::shortcut(home, 26, Icon::Voice, "小智对话", StyleChineseFont, nullptr);
+  study_art::shortcut(home, 370, Icon::Settings, "设置", StyleChineseFont, nullptr);
+  home_text("小智", 52, 574);
+  home_text("今天想学什么？", 278, 622);
+  SaveRawRgb(out_dir, "00_device");
+  lv_obj_delete(home);
 
   AcceleratorSession session;
   AcceleratorLvglWidgets widgets;
@@ -617,16 +643,24 @@ int main(int argc, char** argv) {
     assert(DecodeSummaryResponse(fixtures::kTodaySummaryV1, family));
     family.family_roster = true;
     family.name = "小七";
+    family.counts.cards = 6;
+    family.counts.questions = 12;
+    family.completed_core_count = 1;
+    family.available_coins = 30;
+    family.earned = 20;
+    family.streak = 5;
     family.students = {{family.student, "小七", "grade7"}, {"peer", "小八", "grade7"},
                        {"third", "学习少年", "grade8"}, {"last", "学生", "grade9"}};
     assert(session.completeToday(req->seq, {}, &family));
     do_render();
     assert(!lv_obj_has_flag(widgets.switch_student, LV_OBJ_FLAG_HIDDEN));
+    SaveRawRgb(out_dir, "01_family");
     ClickButton(widgets.switch_student);
     do_render();
     assert(session.choosingStudent());
     assert(!lv_obj_has_flag(widgets.nav_btn, LV_OBJ_FLAG_HIDDEN));
     for (auto* row : widgets.student_rows) AssertInside720(row);
+    assert(lv_obj_is_visible(widgets.nav_btn));
     SaveRawRgb(out_dir, "00_students");
     ClickButton(widgets.more_students);
     do_render();
@@ -667,8 +701,9 @@ int main(int argc, char** argv) {
   }
   lv_obj_update_layout(widgets.root);
   assert(lv_obj_get_x(widgets.hero_heading) >= 20);
-  assert(lv_obj_get_x(widgets.hero_heading) + lv_obj_get_width(widgets.hero_heading)
-         <= lv_obj_get_x(widgets.demo_buttons[0]));
+  assert(lv_obj_get_y(widgets.hero_heading) + lv_obj_get_height(widgets.hero_heading)
+         <= lv_obj_get_y(widgets.demo_buttons[0]));
+  assert(lv_obj_get_x(widgets.demo_buttons[2]) + lv_obj_get_width(widgets.demo_buttons[2]) < 389);
   assert(lv_obj_get_x(widgets.cards_tile_count) == lv_obj_get_x(widgets.cards_tile_bar));
   assert(lv_obj_get_x(widgets.questions_tile_count) == lv_obj_get_x(widgets.questions_tile_bar));
   SaveRawRgb(out_dir, "01_today_home");
@@ -793,6 +828,7 @@ int main(int argc, char** argv) {
   assert(session.completeWrite(pending_req->seq, {ErrorKind::None, 200, {}},
                                &q_wr, follow_up));
   do_render();
+  assert(lv_obj_get_scroll_bottom(widgets.q_scroll) <= 0);
   SaveRawRgb(out_dir, "05_question_explained");
   assert(CountObjTree(widgets.root, missing_glyphs) == widget_count &&
          missing_glyphs == 0);

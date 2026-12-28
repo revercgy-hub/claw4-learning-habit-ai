@@ -407,7 +407,7 @@ lv_obj_t* Button(lv_obj_t* parent, const char* text, int action, int x, int y,
 
 void Claw4TimerPreviewSetupUI(lv_obj_t* parent) {
     if (!lvgl_port_lock(1000)) return;
-    entry = Claw4UiShortcut(parent, 26, "番茄时钟", MATERIAL_SYMBOLS_SCHEDULE, 0xEFF5FF, 0xCDDFF7, &entry_label);
+    entry = Claw4UiShortcut(parent, 26, "番茄时钟", study_art::Icon::Tomato, &entry_label);
     lv_obj_add_event_cb(entry, Click, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(7)));
     panel = Card(Claw4PreviewPanelHost(), 0, 0, 620, 576, kSurface, 32);
     lv_obj_center(panel);

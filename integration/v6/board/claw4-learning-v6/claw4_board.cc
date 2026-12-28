@@ -79,8 +79,8 @@ class Claw4Display final : public LcdDisplay {
                 const char* label = mode == ChatButtonMode::Start ? "小智对话" :
                                     interrupt ? "打断对话" : "继续听我说";
                 lv_label_set_text(chat_button_label_, label);
-                lv_label_set_text(chat_button_icon_, interrupt ? MATERIAL_SYMBOLS_STOP : MATERIAL_SYMBOLS_MIC);
-                ChatColor(chat_button_, interrupt ? 0x75485E : 0x2E6D5D);
+                lv_obj_set_state(chat_button_icon_, LV_STATE_CHECKED, interrupt);
+                ChatColor(chat_button_, interrupt ? 0x75485E : 0x096D65);
                 lv_obj_remove_state(chat_button_, LV_STATE_DISABLED);
             }
         }
@@ -240,12 +240,12 @@ class Claw4Display final : public LcdDisplay {
 
     void StyleChat() {
         if (!bottom_bar_ || !chat_message_label_ || !emoji_box_ || !lvgl_port_lock(1000)) return;
-        ChatColor(container_, 0xE3EEF9);
-        lv_obj_set_style_bg_grad_color(container_, lv_color_hex(0xF8F2E6), LV_PART_MAIN);
+        ChatColor(container_, 0xF6FAF9);
+        lv_obj_set_style_bg_grad_color(container_, lv_color_hex(0xEAF5F2), LV_PART_MAIN);
         lv_obj_set_style_bg_grad_dir(container_, LV_GRAD_DIR_VER, LV_PART_MAIN);
         lv_obj_set_style_bg_image_src(container_, nullptr, LV_PART_MAIN);
 
-        ChatColor(top_bar_, 0xD7E5F2);
+        ChatColor(top_bar_, 0xE2F3EE);
         lv_obj_set_height(top_bar_, 78);
         lv_obj_set_style_pad_hor(top_bar_, 24, LV_PART_MAIN);
         for (auto* icon : {network_label_, battery_label_, mute_label_}) {
@@ -266,7 +266,7 @@ class Claw4Display final : public LcdDisplay {
         lv_obj_add_flag(emoji_box_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(emoji_box_, LV_OBJ_FLAG_CLICKABLE);
 
-        ChatColor(bottom_bar_, 0xE4F4EB);
+        ChatColor(bottom_bar_, 0xFFFFFF);
         lv_obj_set_size(bottom_bar_, 668, 140);
         lv_obj_set_style_pad_all(bottom_bar_, 0, LV_PART_MAIN);
         lv_obj_set_style_radius(bottom_bar_, 32, LV_PART_MAIN);
@@ -287,16 +287,14 @@ class Claw4Display final : public LcdDisplay {
         }
         if (!chat_button_) {
             auto* home = lv_display_get_layer_top(display_);
-            auto* settings = Claw4UiShortcut(home, 370, "设置", MATERIAL_SYMBOLS_SETTINGS,
-                                             0xF0EAFB, 0xD9CCF5);
+            auto* settings = Claw4UiShortcut(home, 370, "设置", study_art::Icon::Settings);
             lv_obj_set_y(settings, 324);
             lv_obj_add_event_cb(settings, [](lv_event_t* e) {
                 static_cast<Claw4Display*>(lv_event_get_user_data(e))->ShowControls();
             }, LV_EVENT_CLICKED, this);
-            chat_button_ = Claw4UiShortcut(home, 26, "小智对话", MATERIAL_SYMBOLS_MIC,
-                                            0x2E6D5D, 0xC3F2DB, &chat_button_label_);
+            chat_button_ = Claw4UiShortcut(home, 26, "小智对话", study_art::Icon::Voice, &chat_button_label_);
             lv_obj_set_y(chat_button_, 324);
-            chat_button_icon_ = lv_obj_get_child(lv_obj_get_child(chat_button_, 0), 0);
+            chat_button_icon_ = lv_obj_get_child(chat_button_, 0);
             lv_obj_set_style_text_color(chat_button_label_, lv_color_white(), LV_PART_MAIN);
             lv_obj_add_event_cb(chat_button_, [](lv_event_t* event) {
                 const auto* display = static_cast<Claw4Display*>(lv_event_get_user_data(event));
@@ -349,7 +347,7 @@ public:
         if (!speaker_label_ || !content || !*content || !lvgl_port_lock(100)) return;
         const bool user = std::strcmp(role, "user") == 0;
         const bool assistant = std::strcmp(role, "assistant") == 0;
-        ChatColor(bottom_bar_, user ? 0xF0E6F9 : assistant ? 0xE4F4EB : 0xEDF6FC);
+        ChatColor(bottom_bar_, user ? 0xF0E6F9 : assistant ? 0xFFFFFF : 0xEDF6FC);
         lv_label_set_text(speaker_label_, user ? "你" : assistant ? "小智" : "设备提示");
         lvgl_port_unlock();
     }

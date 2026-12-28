@@ -69,6 +69,7 @@ struct AcceleratorLvglWidgets {
   // Error / loading / empty state card
   lv_obj_t* reconnect = nullptr;
   lv_obj_t* switch_student = nullptr;
+  lv_obj_t* switch_label = nullptr;
   lv_obj_t* picker = nullptr;
   lv_obj_t* student_rows[3]{};
   lv_obj_t* student_names[3]{};

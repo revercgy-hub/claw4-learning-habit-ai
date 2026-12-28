@@ -1,0 +1,34 @@
+# Claw4 设备首页与学习打卡
+
+下载或检出整个 [ui 目录](ui)，打开 [index.html](ui/index.html) 可离线切换 11 个画面。点击学习打卡、学生名、闪卡、刷题或每日打卡可跳转到相关样例。各画面的合成进度相互独立，预览不会访问设备或提交数据。
+
+| [设备首页](ui/00_device.png) | [学习打卡](ui/01_family.png) |
+| --- | --- |
+| ![四入口](ui/00_device.png) | ![今日学习](ui/01_family.png) |
+| [翻面评分](ui/03_flashcard_flipped.png) | [答题解析](ui/05_question_explained.png) |
+| ![闪卡](ui/03_flashcard_flipped.png) | ![解析](ui/05_question_explained.png) |
+| [每日打卡](ui/06_checkin_overview.png) | [数学任务](ui/07_checkin_math_dialog.png) |
+| ![任务](ui/06_checkin_overview.png) | ![确认](ui/07_checkin_math_dialog.png) |
+
+## CODE
+
+设备首页使用四个 324 × 208 按钮。study_art.h 以 LVGL 图元绘制机器人、番茄钟和设置图标，图案不接收点击。设备状态和对话内容在主机上用示例代替。家庭模式点姓名切换档案，今日获得和可用余额分开显示。断网保留联网核对。闪卡用淡紫色，刷题用杏色，解析按字高分配剩余空间，长内容保留滚动。每日打卡显示各项审核状态，周末试卷单独记录。
+
+## HOST
+
+Windows 使用 Zig 0.14.1、暂存组件和 20/30 像素中文字库。V6 主机回归 279 项通过。720 × 720 夹具复用已编译的 LVGL 主机库，156 个控件，样例缺字数 0，合成家庭流程 13 步、8 读、0 写。新断言覆盖切换页返回按钮和示例解析页无需滚动。已检查 11 张 PNG 的尺寸及预览页面索引。
+
+在已配置主机编译器的环境中可用仓库脚本复跑。$cc 和 $cxx 指向匹配的主机 C 和 C++ 编译器，$stage 指向已暂存本次源码的工程。
+
+~~~powershell
+python -m unittest discover -s tools/v6 -p 'test_*.py'
+python tools/v6/run_accelerator_lvgl_fixture.py --lvgl "$stage/managed_components/lvgl__lvgl" --fonts "$stage/managed_components/78__xiaozhi-fonts" --cc $cc --cxx $cxx --family-smoke
+~~~
+
+## BUILD
+
+ESP-IDF 6.1，使用普通版工程 G:/CLAW4/v6/la09 更新板级覆盖文件与清单后执行 `ninja -C "$stage/build" -j3`。[构建核验](M2_LA_10_DESIGN_BUILD.json)通过。应用 7,792,800 B，ota_0 余 1,644,384 B，ota_1 放不下。应用和 ELF 未发现 FAMILY_SMOKE_START。
+
+## DEVICE
+
+本次未刷机，上一版诊断结果不能代替本版验收。待确认实屏字体、按钮边缘触摸、切换学生与年级、翻卡、答题解析及返回路径。没有改动 NAS、配对或正式学生数据。
