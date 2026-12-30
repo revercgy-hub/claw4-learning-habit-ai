@@ -2,6 +2,9 @@
 #include <wifi_manager.h>
 #include "config.h"
 #include "sdkconfig.h"
+#ifdef CONFIG_CAMERA_OV2710
+#include "photo_capture.h"
+#endif
 #include "claw4_audio.h"
 #include "board_algorithms.h"
 #include "learning_preview.h"
@@ -435,7 +438,7 @@ public:
 };
 
 // M0 scope: boot, display, touch, Wi-Fi, electrical audio, SD mount and one-frame camera diagnostics.
-// The camera returns to power-down after each boot-time diagnostic.
+// OV2710 builds start only from the photo page and power down after capture.
 // The original expansion latch is read before writing; unrelated rails are preserved.
 class Claw4Board final : public WifiBoard {
     i2c_master_bus_handle_t bus_ = nullptr;
@@ -654,7 +657,9 @@ class Claw4Board final : public WifiBoard {
     static void SdCardTask(void* context) {
         auto* board = static_cast<Claw4Board*>(context);
         board->MountSdCardDiagnostic();
+#ifndef CONFIG_CAMERA_OV2710
         board->LaunchCameraDiagnostic();
+#endif
         vTaskDelete(nullptr);
     }
     void LaunchSdCardDiagnostic() {
@@ -669,7 +674,11 @@ class Claw4Board final : public WifiBoard {
 
     bool CaptureSingleCameraFrame() {
         constexpr uint32_t kBufferCount = 2;
+#ifdef CONFIG_CAMERA_OV2710
+        constexpr uint32_t kMaxFrameBytes = 1920 * 1080 * 2;
+#else
         constexpr uint32_t kMaxFrameBytes = 2 * 1024 * 1024;
+#endif
         constexpr v4l2_buf_type kType = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         struct MappedBuffer {
             void* address = nullptr;
@@ -705,6 +714,18 @@ class Claw4Board final : public WifiBoard {
                     break;
                 }
 
+#ifdef CONFIG_CAMERA_OV2710
+                v4l2_format format{};
+                format.type=kType;
+                failed_stage="preview_format";
+                if(ioctl(fd,VIDIOC_G_FMT,&format)!=0){capture_error=errno;break;}
+                auto& pix=format.fmt.pix;
+                pix.pixelformat=V4L2_PIX_FMT_RGB565;
+                if(ioctl(fd,VIDIOC_S_FMT,&format)!=0 || pix.pixelformat!=V4L2_PIX_FMT_RGB565 ||
+                   pix.width!=1920 || pix.height!=1080 || (pix.bytesperline && pix.bytesperline!=pix.width*2)){
+                    capture_error=ENOTSUP; break;
+                }
+#else
                 bool raw8_supported = false;
                 for (uint32_t index = 0; index < 32; ++index) {
                     v4l2_fmtdesc description{};
@@ -772,6 +793,7 @@ class Claw4Board final : public WifiBoard {
                     break;
                 }
 
+#endif
                 v4l2_requestbuffers request{};
                 request.count = kBufferCount;
                 request.type = kType;
@@ -840,6 +862,31 @@ class Claw4Board final : public WifiBoard {
                 }
                 streaming = true;
 
+#ifdef CONFIG_CAMERA_OV2710
+                failed_stage="preview";
+                const auto end=esp_timer_get_time()+90000000LL;
+                int warmup=5;
+                while(!photo::stop && esp_timer_get_time()<end){
+                    v4l2_buffer frame{};
+                    frame.type=kType;
+                    frame.memory=V4L2_MEMORY_MMAP;
+                    if(ioctl(fd,VIDIOC_DQBUF,&frame)!=0 || frame.index>=mapped_count ||
+                       frame.flags & V4L2_BUF_FLAG_ERROR ||
+                       frame.bytesused<kMaxFrameBytes || frame.bytesused>buffers[frame.index].length){
+                        capture_error=EIO; break;
+                    }
+                    if(warmup>0) --warmup;
+                    else {
+                        bool snap=photo::phase==photo::Phase::Snap;
+                        captured=photo::consume(buffers[frame.index].address,frame.bytesused,pix.width,pix.height);
+                        if(captured || snap) break;
+                    }
+                    if(ioctl(fd,VIDIOC_QBUF,&frame)!=0){capture_error=errno;break;}
+                    vTaskDelay(pdMS_TO_TICKS(40));
+                }
+                frame_width=pix.width; frame_height=pix.height;
+                frame_format=pix.pixelformat; frame_bytes=kMaxFrameBytes;
+#else
                 failed_stage = "dequeue_frame";
                 v4l2_buffer frame{};
                 frame.type = kType;
@@ -859,6 +906,7 @@ class Claw4Board final : public WifiBoard {
                     frame_format = format.fmt.pix.pixelformat;
                     frame_bytes = frame.bytesused;
                 }
+#endif
             } while (false);
         } else {
             capture_error = errno;
@@ -898,8 +946,7 @@ class Claw4Board final : public WifiBoard {
     }
 
     void ProbeCameraSensor() {
-        // Take one bounded RAW8 frame into driver-owned RAM, report only format
-        // metadata, then release its buffers before powering the camera down.
+        // Diagnostic RAW8 or on-demand RGB565. Always shut down the sensor after use.
         SetOutput(2, false); // CAM_PWDN is active-low.
         vTaskDelay(pdMS_TO_TICKS(200));
 
@@ -930,7 +977,14 @@ class Claw4Board final : public WifiBoard {
         }
         if (video_initialized) {
             ESP_LOGI("Claw4V6", "CAMERA_DIAGNOSTIC sensor_stack_initialized=1");
+#ifdef CONFIG_CAMERA_OV2710
+            vTaskDelay(pdMS_TO_TICKS(120));
+            if (!photo::stop && camera_panel_io_ &&
+                esp_lcd_nv3051f_replay_vendor_init(camera_panel_io_)==ESP_OK &&
+                !CaptureSingleCameraFrame()) photo::jpeg.clear();
+#else
             CaptureSingleCameraFrame();
+#endif
             const esp_err_t deinit_error = esp_video_deinit();
             if (deinit_error != ESP_OK) {
                 ESP_LOGW("Claw4V6", "CAMERA_DIAGNOSTIC deinit=%s",
@@ -958,8 +1012,15 @@ class Claw4Board final : public WifiBoard {
     }
     static void CameraDiagnosticTask(void* context) {
         static_cast<Claw4Board*>(context)->ProbeCameraSensor();
+#ifdef CONFIG_CAMERA_OV2710
+        photo::phase=photo::jpeg.empty()?photo::Phase::Failed:photo::Phase::Frozen;
+        photo::running=false;
+#endif
         vTaskDelete(nullptr);
     }
+#ifdef CONFIG_CAMERA_OV2710
+    esp_lcd_panel_io_handle_t camera_panel_io_=nullptr;
+#endif
     void LaunchCameraDiagnostic() {
         constexpr uint32_t kStackSize = 4096;
         constexpr UBaseType_t kPriority = 1;
@@ -1032,6 +1093,16 @@ class Claw4Board final : public WifiBoard {
         ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
         ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
         display_ = new Claw4Display(io, panel);
+#ifdef CONFIG_CAMERA_OV2710
+        camera_panel_io_=io;
+        photo::start=[]{
+            auto* board=static_cast<Claw4Board*>(&Board::GetInstance());
+            if(xTaskCreate(CameraDiagnosticTask,"photo_capture",10240,board,2,nullptr)!=pdPASS){
+                photo::phase=photo::Phase::Failed;
+                photo::running=false;
+            }
+        };
+#endif
         GetBacklight()->SetBrightness(65);
         ESP_LOGI("Claw4V6", "NV3051F display initialized, native RGB888");
     }

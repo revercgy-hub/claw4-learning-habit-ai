@@ -1,0 +1,50 @@
+# 拍照录题 · 2026-12-30
+
+## 使用与数据
+
+1. 同步家庭学生，在学习打卡底部选择拍照录题，核对姓名后选择单题或整页。相机按需开启，640 × 360 预览，拍摄后关停。返回或重拍不提交，快门切换到确认按钮时有 600 ms 防连点保护。
+2. 确认后才向配置的家庭 HTTPS 地址发送 JPEG，沿用设备认证。按学生、学习日和工作区版本校验，冲突时返回刷新。照片最多 1 MiB，无 SD 卡副本。网络异常可重试，退出无法撤回已发出的请求。
+3. 网页选择同一学生，在错题本打开 Claw4 待整理，裁剪并手动填写，或主动配置识别后核对。照片本身不计入错题、打卡或学习币。整理后重新同步，符合章节与复习规则的单选题才下发。整页不保证自动拆题，其他题型留在网页。
+4. 上传成功更新工作区版本。每名学生最多 30 张待整理。整理后家庭存储仍保留照片，完成标记不会删除原图。
+
+## 本机复核
+
+两个仓库均使用 codex/la10-family-check。G:\CLAW4\v6\pic2 是独立暂存，复用 la09 的 M1、ESP-IDF 6.1、家庭连接与受审组件。新建暂存时从本提交导出完整 board，包含两个 photo 头文件。首次配置追加 tools/v6/photo.sdkconfig.defaults，若继承旧 sdkconfig 则在副本中将禁用 OV2710 的行替换为这四项。保留原 build/xiaozhi-build.sdkconfig.defaults。配置后核对锁文件和本地 Wi-Fi 覆盖。
+
+下列 PowerShell 复跑现有暂存。lf 是本次 Git 索引的独立导出，文件换行按原暂存清单还原为 CRLF 或 LF，验证要求字节哈希一致。代码变更后需重新暂存和导出。
+
+```powershell
+Set-Location G:\CLAW4\la10
+. ../la08/out/la/dev.ps1
+$env:CLAW4_S02_CXX=(Resolve-Path ../la08/out/host-zig/zig-cxx.cmd)
+$env:CLAW4_S02_OUT=Join-Path $env:TEMP ("claw4-"+[guid]::NewGuid())
+python -m unittest discover -s tools/v6 -p 'test_*.py'
+& ./tools/v6/test_family_wire.ps1 -Accelerator ../accelerator10 -Python ../la08/backend/.venv/Scripts/python.exe -Zig ../la08/out/host-zig/ziglang/zig.exe
+@'
+import os,sys,subprocess
+from pathlib import Path
+sys.path.insert(0,'tools/v6')
+from build_device import environment
+env=environment(Path(os.environ['IDF_PATH']),Path(os.environ['IDF_TOOLS_PATH']))
+p=Path('../v6/pic2')
+with open('../la08/out/la/photo-pinned.log','w') as l:
+ if (p/'dependencies.lock').read_text()!=Path('../v6/la09/dependencies.lock').read_text():sys.exit(9)
+ sys.exit(subprocess.call(['ninja','-C','build','-j6'],cwd=p,env=env,stdout=l,stderr=l))
+'@|& $idfPy -
+
+if ($LASTEXITCODE) { throw 'build failed' }
+$lf="$priv/photo-test/lf"; & $idfPy "$lf/tools/v6/verify_accelerator_build.py" --source ../v6/pic2 --ca "$priv/family-live/ca.pem" --origin https://192.168.3.100:8744 --live-table "$priv/partition.bin" --require-photo
+```
+
+[构建证据](M2_LA_11_PHOTO_BUILD.json) 仅验证 ota_0，不能写入较小的 ota_1。未刷机，未改配对或 NVS。
+
+## 网关与加速器
+
+- [加速器适配和隔离测试](https://github.com/revercgy-hub/learning-accelerator/tree/fd52b1aaa7227f0903ff5e054cdcd7894280ec30/deploy/claw4-photo) 针对已含网页照片导入的现场源码副本，当前 Git 分支不含完整现场功能，不能整包覆盖。
+- 在源码副本执行 `python tools/v6/stage_photo_gateway.py --gateway gateway.py --gate gate.cjs --backend backend/app --out bridge`。保留设备认证、本机入口和原有路由，仅增加照片 POST。不会安装或重启服务。
+- NAS 测试目录 claw4-photo-dev-01，镜像 claw4-photo-dev:04-local，ID 8f7ac691b5cd11d5d95b8c14239434201d8acdfc416fa43c5118888afc299d21。smoke.mjs 使用断网容器。另用 FastAPI TestClient、临时 SQLite 和仅绑定 127.0.0.1 的 33177 端口验证设备认证与 Next 转发。容器已停止。
+- V6 主机 281 项、跨仓 C++ 和后端 90 项通过。合成 1080p 图验证了重试、并发、授权撤销和学生隔离。网页确认用存储接口模拟。未进行浏览器点击、外部识别或实拍。
+
+## 下一步验收
+
+先用印刷测试题查取景方向、清晰度、重拍、连点、闹钟打断、屏幕与触摸恢复。再用隔离学生验收断网重试、换学生、跨日冲突、网页整理和设备复习。正式更新前另行确认授权、备份并核对回滚镜像。

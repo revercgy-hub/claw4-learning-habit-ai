@@ -1,4 +1,7 @@
 #include "accelerator_lvgl_view.h"
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
 #include "study_art.h"
 
 #include <algorithm>
@@ -366,6 +369,14 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   lv_obj_set_style_bg_color(w.questions_tile_bar, lv_color_hex(0xE88D3D),
                             LV_PART_INDICATOR);
 
+#ifdef CONFIG_CAMERA_OV2710
+  w.checkin_banner = MakeBtn(w.today_view, "每日打卡", 0, 462, 204, 96, kMint, kInk, slot,
+      AcceleratorUiAction::OpenCheckin, style_text, 320);
+  w.review_entry = MakeBtn(w.today_view, "错题复习", 222, 462, 204, 96, 0xE6E7FC, kInk, slot,
+      AcceleratorUiAction::OpenReview, style_text, 320);
+  w.photo_entry = MakeBtn(w.today_view, "拍照录题", 444, 462, 204, 96, 0xFFDFAC, kInk, slot,
+      AcceleratorUiAction::OpenPhoto, style_text, 320);
+#else
   w.checkin_banner = MakeBtn(w.today_view, "", 0, 462, 314, 96, kWhite, kInk, slot,
       AcceleratorUiAction::OpenCheckin, style_text);
   study_art::add(w.checkin_banner, Icon::Date, 18, 29, 38);
@@ -377,6 +388,7 @@ void BuildAcceleratorLvglView(lv_obj_t* parent, AcceleratorLvglWidgets& w,
   study_art::add(w.review_entry, Icon::Book, 38, 28, 40);
   MakeLabel(w.review_entry, "错题复习", 94, 25, kTealDark, style_text, 384, 145);
   study_art::add(w.review_entry, Icon::Arrow, 253, 35, 24);
+#endif
   // --- Shared Subject Filter Bar for Cards & Questions (y: 78..130) ---
   w.lesson_bar = lv_obj_create(w.root);
   StyleSurface(w.lesson_bar, kPaper, 0);
@@ -857,7 +869,8 @@ void RenderAcceleratorLvglView(AcceleratorLvglWidgets& w,
 
     char streak_buf[48];
     std::snprintf(streak_buf, sizeof(streak_buf), "连续%d天", sum->streak);
-    SetText(w.checkin_streak_label, streak_buf);
+    if(w.checkin_streak_label) SetText(w.checkin_streak_label, streak_buf);
+    if(w.photo_entry) SetEnabled(w.photo_entry,!busy && !session.writeUncertain() && !session.students().empty());
 
     SetEnabled(w.cards_tile, !busy);
     SetEnabled(w.questions_tile, !busy);

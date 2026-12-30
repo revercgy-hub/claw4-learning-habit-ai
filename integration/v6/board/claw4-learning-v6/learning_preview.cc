@@ -1,4 +1,9 @@
 #include "learning_preview.h"
+#include "sdkconfig.h"
+#ifdef CONFIG_CAMERA_OV2710
+#include "photo_session.h"
+#include <cstring>
+#endif
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -469,6 +474,9 @@ void Handle(Tap tap) {
   Refresh();
 }
 
+#ifdef CONFIG_CAMERA_OV2710
+void OpenPhoto();
+#endif
 void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
   if (!runtime) return;
   auto& r = *runtime;
@@ -487,6 +495,11 @@ void HandleAcceleratorAction(v6::AcceleratorUiAction act) {
   std::optional<accelerator::AsyncRequestSpec> spec;
   using Act = v6::AcceleratorUiAction;
   switch (act) {
+    case Act::OpenPhoto:
+#ifdef CONFIG_CAMERA_OV2710
+      OpenPhoto();
+#endif
+      return;
     case Act::ChooseStudent: r.accel.showStudents(); break;
     case Act::MoreStudents: r.accel.nextStudents(); break;
     case Act::Student0:
@@ -655,6 +668,122 @@ lv_obj_t* Button(lv_obj_t* parent, const char* title, Tap tap,
   }, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(tap)));
   return button;
 }
+#ifdef CONFIG_CAMERA_OV2710
+namespace camera_ui {
+using P=photo::Phase;
+lv_obj_t *root=nullptr,*image,*msg,*main_btn,*mode,*retry,*main_text,*mode_text;
+lv_image_dsc_t pixels{};
+bool closing=false;
+P shown=P::Idle;
+uint32_t shown_at=0;
+void begin(){
+  if(photo::running.exchange(true)) return;
+  shown=P::Idle;
+  Show(main_btn,false);
+  Show(retry,false);
+  photo::jpeg.clear();
+  photo::stop=false;
+  photo::phase=P::Starting;
+  Show(image,false);
+  photo::start();
+}
+void tick(lv_timer_t* timer){
+  const auto phase=photo::phase.load();
+  if(!lv_obj_is_visible(root) || Claw4TimerPreviewIsRinging()) closing=true;
+  if(closing){
+    photo::stop=true;
+    if(photo::running || phase==P::Queued || phase==P::Sending) return;
+    lv_timer_delete(timer);
+    lv_obj_delete(root);
+    root=nullptr;
+    photo::clear();
+    if(phase==P::Saved) Application::GetInstance().Schedule([]{
+      HandleAcceleratorAction(v6::AcceleratorUiAction::Refresh);
+    });
+    return;
+  }
+  if(phase==P::Live || (phase==P::Frozen && shown!=phase)){
+    std::lock_guard guard(photo::preview_lock);
+    memcpy(const_cast<uint8_t*>(pixels.data),photo::preview,pixels.data_size);
+    lv_obj_invalidate(image);
+    Show(image,true);
+  }
+  if(shown==phase || ((phase==P::Frozen || phase==P::Failed) && photo::running)) return;
+  shown=phase;
+  shown_at=lv_tick_get();
+  Show(main_btn,phase==P::Live || phase==P::Frozen || phase==P::Retry);
+  Show(mode,phase==P::Live || phase==P::Starting);
+  Show(retry,!photo::running && (phase==P::Frozen || phase==P::Failed || phase==P::Retry));
+  lv_label_set_text(mode_text,photo::page?"整页模式":"单题模式");
+  lv_label_set_text(main_text,phase==P::Live?"拍照":phase==P::Retry?"重新上传":"确认上传");
+  lv_label_set_text(msg,phase==P::Starting?"正在打开相机":phase==P::Live?"对准题目，保持画面清晰":
+    phase==P::Snap?"正在处理照片":phase==P::Frozen?"确认学生和照片后，上传到家庭错题箱":
+    phase==P::Failed?"取景失败或超时，请重试":phase==P::Saved?"已保存，请在加速器错题本确认":
+    phase==P::Full?"待整理已满，请先整理再拍摄":
+    phase==P::Retry?"上传未确认，请检查网络和服务":phase==P::Conflict?"档案已变化，请返回刷新":"正在上传，请稍候");
+  lv_obj_align(msg,LV_ALIGN_TOP_MID,0,508);
+}
+void click(lv_event_t* e){
+  auto* b=lv_event_get_target_obj(e);
+  auto p=photo::phase.load();
+  if(closing) return;
+  if(b==mode && (p==P::Live || p==P::Starting)) { photo::page=!photo::page; shown=P::Idle; }
+  else if(b==main_btn){
+    // Never interpret a double tap on the shutter as upload consent.
+    if(shown!=p || (p!=P::Live && lv_tick_elaps(shown_at)<600)) return;
+    if(p==P::Live) photo::phase.compare_exchange_strong(p,P::Snap);
+    else if((p==P::Frozen || p==P::Retry) && !photo::running) photo::phase=P::Queued;
+  }else if(b==retry){
+    if(p==P::Frozen || p==P::Failed || p==P::Retry) begin();
+  }else if(p!=P::Queued && p!=P::Sending) closing=true;
+}
+lv_obj_t* button(int x,int y,int w,const char* text,uint32_t bg,lv_obj_t** out=nullptr){
+  auto* b=lv_button_create(root);
+  Surface(b,bg,22); lv_obj_set_size(b,w,86); lv_obj_set_pos(b,x,y);
+  auto* l=Label(b,text,0,0,kInk,true);
+  lv_obj_center(l); if(out) *out=l;
+  lv_obj_add_event_cb(b,click,LV_EVENT_CLICKED,nullptr);
+  return b;
+}
+} // namespace camera_ui
+void OpenPhoto(){
+  using namespace camera_ui;
+  const auto& sum=runtime->accel.summary();
+  if(!photo::start || !sum || runtime->accel.students().empty() || runtime->accel.writeUncertain() || !sum->version().valid() ||
+     runtime->accel.busy() || !runtime->backend_authorized || !lvgl_port_lock(300)) return;
+  if(root || !lv_obj_is_visible(host_panel)){lvgl_port_unlock();return;}
+  auto size=photo::width*photo::height*2;
+  photo::preview=static_cast<uint16_t*>(heap_caps_calloc(2,size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+  if(!photo::preview){
+    auto* notice=Label(host_panel,"内存不足，请稍后再试",0,0,kInk,true);
+    lv_obj_center(notice);
+    lv_obj_delete_delayed(notice,2500);
+    lvgl_port_unlock();return;
+  }
+  photo::student=sum->student; photo::name=sum->name;
+  photo::today=sum->today; photo::revision=sum->revision;
+  photo::page=false; closing=false;
+  root=lv_obj_create(host_panel); Surface(root,kPaper,0); lv_obj_set_size(root,720,720);
+  auto* title=Label(root,("拍照录题 · "+photo::name).c_str(),40,44,kInk,true);
+  lv_obj_set_width(title,408); lv_label_set_long_mode(title,LV_LABEL_LONG_MODE_DOTS);
+  mode=button(458,20,222,"单题模式",kMint,&mode_text);
+  pixels={};
+  pixels.header.magic=LV_IMAGE_HEADER_MAGIC;
+  pixels.header.cf=LV_COLOR_FORMAT_RGB565;
+  pixels.header.w=photo::width; pixels.header.h=photo::height;
+  pixels.header.stride=photo::width*2;
+  pixels.data_size=size; pixels.data=reinterpret_cast<uint8_t*>(photo::preview)+size;
+  image=lv_image_create(root); lv_image_set_src(image,&pixels); lv_obj_set_pos(image,40,122);
+  msg=Label(root,"正在打开相机",230,508,kInk);
+  button(40,582,154,"返回",kLilac);
+  retry=button(208,582,156,"重拍",kMint);
+  main_btn=button(378,582,302,"拍照",0xFFCF80,&main_text);
+  Show(retry,false); Show(main_btn,false);
+  lv_timer_create(tick,100,nullptr);
+  begin();
+  lvgl_port_unlock();
+}
+#endif
 }  // namespace
 
 void Claw4LearningPreviewSetup(lv_obj_t* parent) {

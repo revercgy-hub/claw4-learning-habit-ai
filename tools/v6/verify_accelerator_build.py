@@ -20,7 +20,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def verify(source, ca, origin, live_table):
+def verify(source, ca, origin, live_table, require_photo=False):
     source = source.resolve()
     build = source / "build"
     manifest = source / "v6-stage-manifest.json"
@@ -94,11 +94,25 @@ def verify(source, ca, origin, live_table):
                 and b"LEARNING_PAIRING_READY" not in data and "CLAW4_LEARNING_USB_PAIRING" not in worker,
                 "Read-only pairing support missing or USB provisioning enabled")
     require(b"LVGL_STACK_MIN=" in data, "Missing LVGL stack diagnostics")
+    if require_photo:
+        for flag in ("CONFIG_CAMERA_OV2710=y",
+                     "CONFIG_CAMERA_OV2710_MIPI_DEFAULT_FMT_RAW10_1920X1080_25FPS=y"):
+            require(flag in config, f"Missing photo sensor setting: {flag}")
+        # Small string initializers need not survive as contiguous literals in flash.
+        symbols = (build / "xiaozhi.elf").read_bytes()
+        for header in (b"X-Photo-Mode", b"X-Revision", b"X-Student", b"X-Study-Day", b"image/jpeg"):
+            require(header in symbols, f"Missing photo request field: {header!r}")
+        for marker in (b"/accelerator/photo", b"preview_format", "拍照录题".encode(),
+                       "确认上传".encode(), "正在打开相机".encode()):
+            require(marker in data, f"Missing photo marker: {marker!r}")
     free = slots[0][4] - len(data)
     require(free >= 0, "App exceeds ota_0")
-    return dict(target="esp32p4", app_bytes=len(data), app_sha256=digest(app), elf_sha256=elf,
+    evidence = dict(target="esp32p4", app_bytes=len(data), app_sha256=digest(app), elf_sha256=elf,
                 ota_0_free_bytes=free, manifest_sha256=digest(manifest), wifi_files=len(wifi),
                 live_table_sha256=digest(live_table), checked_units=len(required))
+    if require_photo:
+        evidence.update(camera="OV2710 1080p", photo_markers=True, hardware_verified=False)
+    return evidence
 
 
 if __name__ == "__main__":
@@ -106,4 +120,5 @@ if __name__ == "__main__":
     for name in ("source", "ca", "live-table"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--origin", required=True)
+    parser.add_argument("--require-photo", action="store_true")
     print(json.dumps(verify(**vars(parser.parse_args())), indent=2))

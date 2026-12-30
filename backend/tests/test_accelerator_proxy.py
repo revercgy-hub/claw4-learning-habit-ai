@@ -452,3 +452,34 @@ def test_managed_family_roundtrip(monkeypatch, isolated_family_server):
         assert device.get(prefix + "today?student=" + first).status_code == 200
         admin("revoke", **rotated["devices"][0])
         assert device.get(prefix + "today?student=" + first).status_code == 401
+
+
+def test_camera_scope_and_receipt(monkeypatch):
+    for k, v in dict(BASE_URL="https://accelerator.home.arpa", TOKEN="scope-test",
+                     CHILD_ID="child-1", STUDENTS="a,b").items():
+        monkeypatch.setenv("CLAW4_ACCELERATOR_" + k, v)
+    sent = []
+    def upstream(req):
+        sent.append(req)
+        assert req.url.path == "/api/device/photo"
+        assert req.headers["authorization"] == "Bearer scope-test"
+        assert req.headers["x-student"] == "b" and req.content == image
+        assert "x-claw4-simulator" not in req.headers
+        return httpx.Response(201, json={"queued": len(sent) == 1})
+    monkeypatch.setattr(app.state, "accelerator_transport", httpx.MockTransport(upstream), raising=False)
+    with TestClient(app) as client:
+        token = _register_pair_and_auth(client)
+        url = "/api/v1/children/child-1/accelerator/photo"
+        image = bytes.fromhex("ffd8ff") + bytes(40) + bytes.fromhex("ffd9")
+        headers = {"authorization":"Bearer "+token,"content-type":"image/jpeg","x-photo-mode":"page",
+                   "x-study-day":"2026-12-29","x-revision":"5","x-student":"b","x-claw4-simulator":"1"}
+        def send(data=image, **overrides):
+            return client.post(url,content=data,headers={**headers,**overrides}).status_code
+        assert send(authorization="") == 401
+        assert send(**{"x-student":"c"}) == 403
+        assert send(**{"x-photo-mode":"invalid"}) == 400
+        assert send(data=bytes(1048577)) == 413
+        assert send(data=b"bad") == 400
+        assert not sent
+        assert send() == 201
+        assert send() == 502

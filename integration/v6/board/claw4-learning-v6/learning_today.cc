@@ -1,4 +1,8 @@
 #include "learning_today.h"
+#include "sdkconfig.h"
+#ifdef CONFIG_CAMERA_OV2710
+#include "photo_session.h"
+#endif
 
 #ifdef CLAW4_LEARNING_PREVIEW
 #include <algorithm>
@@ -92,7 +96,8 @@ class TodayTransport final : public sync::HttpTransport {
                             const std::vector<std::pair<std::string, std::string>>& headers,
                             const std::string& body, int64_t timeout_ms, ClockHeaders* clock_headers) {
     if (!url.starts_with("https://") || (method != "GET" && method != "POST") ||
-        body.size() > kMaxBody) return {};
+        (body.size() > kMaxBody &&
+         !(method=="POST" && url.ends_with("/accelerator/photo") && body.size()<=1024*1024))) return {};
     ReceivedBody received;
     received.clock_headers = clock_headers;
     esp_http_client_config_t config{};
@@ -244,6 +249,28 @@ void Worker::Run() {
 #endif
   LearningTodayRetry retry;
   for (;;) {
+#ifdef CONFIG_CAMERA_OV2710
+    auto queued=photo::Phase::Queued;
+    if(photo::phase.compare_exchange_strong(queued,photo::Phase::Sending)){
+      sync::SyncErrorClass err{};
+      int code=0;
+#ifdef CLAW4_LEARNING_LAN_CA
+      for(int i=0;i<2 && UsesLanCa(config.base_url) && authenticate(err);++i){
+        const auto response=transport.request("POST",config.base_url+"/api/v1/children/"+config.child_id+
+            "/accelerator/photo",{{"Authorization","Bearer "+client.accessToken()},
+            {"Content-Type","image/jpeg"},{"X-Student",photo::student},
+            {"X-Revision",std::to_string(photo::revision)},{"X-Study-Day",photo::today},
+            {"X-Photo-Mode",photo::page?"page":"single"}},photo::jpeg,20000);
+        code=response.transport_ok?response.status:0;
+        if(code!=401) break;
+        client.clearAuth();
+      }
+#endif
+      photo::phase=code==201?photo::Phase::Saved:
+          code==429?photo::Phase::Full:
+          (code==403 || code==409)?photo::Phase::Conflict:photo::Phase::Retry;
+    }
+#endif
     std::optional<application::SyncRequestEnvelope> upload;
     std::optional<accelerator::AsyncRequestSpec> accel_req;
     {

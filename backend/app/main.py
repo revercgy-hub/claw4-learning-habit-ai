@@ -368,6 +368,28 @@ def device_accelerator_get(
     )
 
 
+@app.post(f"{API_V1}/children/{{child_id}}/accelerator/photo", tags=["accelerator"])
+async def device_photo(child_id: str, request: Request, authorization: str | None = Header(default=None),
+                       store: Store = Depends(get_store)) -> JSONResponse:
+    """Bounded binary upload. Never pass arbitrary device headers to the family server."""
+    cfg = await run_in_threadpool(_verify_accelerator_device_child, child_id, authorization, store)
+    student = request.headers.get("x-student", "")
+    if student not in cfg.students or request.query_params:
+        raise HTTPException(403, "student_scope")
+    if request.headers.get("content-type") != "image/jpeg":
+        raise HTTPException(415, "jpeg_required")
+    payload = bytearray()
+    async for block in request.stream():
+        if len(payload) + len(block) > accelerator_proxy.MAX_PHOTO_BYTES:
+            raise HTTPException(413, "photo_size")
+        payload.extend(block)
+    status = await run_in_threadpool(
+        accelerator_proxy.forward_photo, cfg, bytes(payload), student,
+        request.headers.get("x-revision", ""), request.headers.get("x-study-day", ""),
+        request.headers.get("x-photo-mode", ""), getattr(app.state, "accelerator_transport", None))
+    return JSONResponse({"queued": status == 201}, status_code=status, headers={"Cache-Control": "no-store"})
+
+
 @app.post(
     f"{API_V1}/children/{{child_id}}/accelerator/{{action:path}}",
     tags=["accelerator"],

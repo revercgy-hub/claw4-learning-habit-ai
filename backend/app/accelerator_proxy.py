@@ -191,3 +191,29 @@ def validation_profile(cfg: AcceleratorProxyConfig, demo: str | None):
     if key not in ports:
         raise ValueError("unknown synthetic profile")
     return replace(cfg, base_url=f"http://127.0.0.1:{ports[key]}"), int(key)
+
+
+MAX_PHOTO_BYTES = 1024 * 1024
+
+
+def forward_photo(cfg, image, student, revision, date, mode, transport=None):
+    if student not in cfg.students:
+        return 403
+    if len(image) > MAX_PHOTO_BYTES:
+        return 413
+    if (mode not in ("single", "page") or not re.fullmatch(r"[0-9]{1,15}", revision)
+            or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date)
+            or len(image) < 32 or image[:3].hex() != "ffd8ff" or image[-2:].hex() != "ffd9"):
+        return 400
+    try:
+        validate_upstream_base_url(cfg.base_url)
+        with httpx.Client(verify=cfg.verify_tls, timeout=15, trust_env=False,
+                          follow_redirects=False, transport=transport) as client:
+            res = client.post(cfg.base_url.rstrip("/") + "/api/device/photo", content=image, headers={
+                "Authorization": "Bearer " + cfg.token, "Content-Type": "image/jpeg",
+                "X-Student": student, "X-Revision": revision, "X-Study-Day": date, "X-Photo-Mode": mode})
+            if res.status_code == 201 and res.json() == {"queued": True}:
+                return 201
+            return res.status_code if res.status_code in (400, 401, 403, 409, 413, 429) else 502
+    except (httpx.HTTPError, OSError, ValueError):
+        return 502
