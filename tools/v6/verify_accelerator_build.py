@@ -95,11 +95,13 @@ def verify(source, ca, origin, live_table, require_photo=False):
                 "Read-only pairing support missing or USB provisioning enabled")
     require(b"LVGL_STACK_MIN=" in data, "Missing LVGL stack diagnostics")
     if require_photo:
-        for flag in ("CONFIG_CAMERA_OV2710=y",
+        for flag in ("CONFIG_CAMERA_OV2710=y", "CONFIG_ESP_VIDEO_ENABLE_ISP=y",
+                     "# CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER is not set",
                      "CONFIG_CAMERA_OV2710_MIPI_DEFAULT_FMT_RAW10_1920X1080_25FPS=y"):
             require(flag in config, f"Missing photo sensor setting: {flag}")
         # Small string initializers need not survive as contiguous literals in flash.
         symbols = (build / "xiaozhi.elf").read_bytes()
+        require(b"create_ipa_array" not in symbols, "Incompatible IPA controller linked")
         for header in (b"X-Photo-Mode", b"X-Revision", b"X-Student", b"X-Study-Day", b"image/jpeg"):
             require(header in symbols, f"Missing photo request field: {header!r}")
         for marker in (b"/accelerator/photo", b"preview_format", "拍照录题".encode(),
@@ -111,7 +113,7 @@ def verify(source, ca, origin, live_table, require_photo=False):
                 ota_0_free_bytes=free, manifest_sha256=digest(manifest), wifi_files=len(wifi),
                 live_table_sha256=digest(live_table), checked_units=len(required))
     if require_photo:
-        evidence.update(camera="OV2710 1080p", photo_markers=True, hardware_verified=False)
+        evidence.update(camera="OV2710 1080p", photo_markers=True, ipa_controller=False, hardware_verified=False)
     return evidence
 
 

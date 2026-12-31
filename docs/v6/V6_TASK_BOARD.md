@@ -1,5 +1,9 @@
 # V6 唯一阶段看板
 
+## 2026-12-31 · M2-LA-11 真机启动
+
+[刷写与启动记录](M2_LA_11_PHOTO_BOOT.json) · f854ee0。高速读取分区表报错后使用 ESP32-P4 ROM，核对旧应用与回滚备份，仅写 ota_0，设备端整包 MD5 和 7 个保护区核验通过。串口确认新应用从 0x200000 启动、家庭配对已识别，连续 3 次加速器请求 HTTP 200。以上仅覆盖原有同步，拍照入口真机失败。识别 OV2710 后在 create_ipa_array 触发 Illegal instruction，禁止重新下发该镜像。正式照片服务未部署，后续应基于含最新教材补充的源码副本重新构建。
+
 ## 2026-12-30 · M2-LA-11 拍照录题 · 隔离验证
 
 - [固件与家庭网关联调说明](M2_LA_11_PHOTO.md) · [加速器适配 fd52b1a](https://github.com/revercgy-hub/learning-accelerator/commit/fd52b1aaa7227f0903ff5e054cdcd7894280ec30)

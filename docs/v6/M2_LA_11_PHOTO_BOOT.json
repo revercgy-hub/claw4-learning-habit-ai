@@ -1,0 +1,29 @@
+{
+  "sha256": "11a3d9da1da5d060c1226d4df60c838cc7dc74183477ffb10a9b1545650f7fc0",
+  "size": 7979456,
+  "offset": "0x200000",
+  "protected_matches": 7,
+  "date": "2026-12-31",
+  "source": "f854ee0",
+  "chip": "ESP32-P4",
+  "writer": "esptool 5.4.0 ROM",
+  "verification": "device MD5, no full byte readback",
+  "boot_elf_prefix": "382b54dec",
+  "family_bound": true,
+  "accelerator_status": [
+    200,
+    200,
+    200
+  ],
+  "capture": "FAIL on entry before preview",
+  "production_photo_service": "not deployed",
+  "sensor_pid": "0x2710",
+  "panic": "Illegal instruction",
+  "mepc": "0x48208016",
+  "mtval": "0x20fac7b3",
+  "trace": [
+    "create_ipa_array",
+    "esp_ipa_pipeline_create",
+    "esp_video_isp_pipeline_init:1412"
+  ]
+}

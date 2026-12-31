@@ -1,5 +1,9 @@
 # 拍照录题 · 2026-12-30
 
+## 2026-12-31 真机勘误
+
+首版 11a3d9da 已停用。ESP32-P4 v1.3 在识别 OV2710 后执行 create_ipa_array 时遇到非法指令。该镜像仍保留作故障追踪，不能作为恢复镜像。回滚基线是此前的家庭版 a68b62d9。修订配置保留硬件 ISP，禁止启动可选的自动图像处理控制器。构建验证同时核对配置和 ELF，避免重新引入该代码路径。拍摄亮度和色彩需另行验收。
+
 ## 使用与数据
 
 1. 同步家庭学生，在学习打卡底部选择拍照录题，核对姓名后选择单题或整页。相机按需开启，640 × 360 预览，拍摄后关停。返回或重拍不提交，快门切换到确认按钮时有 600 ms 防连点保护。
@@ -9,7 +13,7 @@
 
 ## 本机复核
 
-两个仓库均使用 codex/la10-family-check。G:\CLAW4\v6\pic2 是独立暂存，复用 la09 的 M1、ESP-IDF 6.1、家庭连接与受审组件。新建暂存时从本提交导出完整 board，包含两个 photo 头文件。首次配置追加 tools/v6/photo.sdkconfig.defaults，若继承旧 sdkconfig 则在副本中将禁用 OV2710 的行替换为这四项。保留原 build/xiaozhi-build.sdkconfig.defaults。配置后核对锁文件和本地 Wi-Fi 覆盖。
+两个仓库均使用 codex/la10-family-check。G:\CLAW4\v6\pic2 是独立暂存，复用 la09 的 M1、ESP-IDF 6.1、家庭连接与受审组件。新建暂存时从本提交导出完整 board，包含两个 photo 头文件。首次配置追加 tools/v6/photo.sdkconfig.defaults，若继承旧 sdkconfig 则在副本中启用 OV2710 并将同名配置按该文件逐项更新，确保自动控制器禁用。保留原 build/xiaozhi-build.sdkconfig.defaults。配置后核对锁文件和本地 Wi-Fi 覆盖。
 
 下列 PowerShell 复跑现有暂存。lf 是本次 Git 索引的独立导出，文件换行按原暂存清单还原为 CRLF 或 LF，验证要求字节哈希一致。代码变更后需重新暂存和导出。
 
