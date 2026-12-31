@@ -10,6 +10,12 @@ e93ea1f3 真机已识别 OV2710，启动 CSI 时报告 dw_gdma_install_channel_i
 
 串口按 stream_core / display_core、preview_ready=1、frame_capture=1 依次检查任务所在核、完整取景帧和编码。只有清理成功且用户确认画面正常才算通过。启动丢帧最多允许连续七帧，第八帧仍无效则退出。短帧不可交给显示或编码器。
 
+## 校正方向与亮度
+
+DMA 版首次取景后用户报告蓝屏，同时串口失联。再次连接后采到 1920 × 1080、cleanup_error=0，用户确认第二次未重启。首次蓝屏无异常地址，原因仍未证实。
+
+[校正固件](M2_LA_11_PHOTO_LIGHT_BUILD.json) 以 OV2710 的 AE 目标 84 代替 48，并用同一条曲线提亮中间调。镜头按原厂方向旋转 180°。快门仅使用完整帧，停流后在仍然映射的帧缓冲区校正整图并编码，随后解除映射。相机任务栈从 10 KiB 增至 16 KiB。串口 exposure=84 表示传感器控制请求成功，实际亮度仍需看屏确认。photo_pixels_test.cc 核对整张照片的像素顺序、取景中心采样与明暗范围。请以纸张上不对称的文字或箭头检查方向，并连续重拍观察稳定性。
+
 ## 使用与数据
 
 1. 同步家庭学生，在学习打卡底部选择拍照录题，核对姓名后选择单题或整页。相机按需开启，640 × 360 预览，拍摄后关停。返回或重拍不提交，快门切换到确认按钮时有 600 ms 防连点保护。
@@ -19,7 +25,7 @@ e93ea1f3 真机已识别 OV2710，启动 CSI 时报告 dw_gdma_install_channel_i
 
 ## 本机复核
 
-两个仓库均使用 codex/la10-family-check。G:\CLAW4\v6\pic2 是独立暂存，复用 la09 的 M1、ESP-IDF 6.1、家庭连接与受审组件。新建暂存时从本提交导出完整 board，包含两个 photo 头文件。首次配置追加 tools/v6/photo.sdkconfig.defaults，若继承旧 sdkconfig 则在副本中启用 OV2710 并将同名配置按该文件逐项更新，确保自动控制器禁用。保留原 build/xiaozhi-build.sdkconfig.defaults。配置后核对锁文件和本地 Wi-Fi 覆盖。
+两个仓库均使用 codex/la10-family-check。G:\CLAW4\v6\pic2 是独立暂存，复用 la09 的 M1、ESP-IDF 6.1、家庭连接与受审组件。新建暂存时从本提交导出完整 board，包含 photo_capture.h、photo_session.h 和 photo_pixels.h。首次配置追加 tools/v6/photo.sdkconfig.defaults，若继承旧 sdkconfig 则在副本中启用 OV2710 并将同名配置按该文件逐项更新，确保自动控制器禁用。保留原 build/xiaozhi-build.sdkconfig.defaults。配置后核对锁文件和本地 Wi-Fi 覆盖。
 
 下列 PowerShell 复跑现有暂存。lf 是本次 Git 索引的独立导出，文件换行按原暂存清单还原为 CRLF 或 LF，验证要求字节哈希一致。代码变更后需重新暂存和导出。
 

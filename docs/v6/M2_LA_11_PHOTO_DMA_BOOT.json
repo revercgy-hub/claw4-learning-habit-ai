@@ -16,5 +16,14 @@
   "sensor": "OV2710",
   "stream_core": 0,
   "display_core": 0,
-  "serial_end": "all USB serial ports disconnected after first preview, shutter unverified"
+  "serial_end": "all USB serial ports disconnected after first preview, shutter unverified",
+  "retest": {
+    "frame_capture": 1,
+    "width": 1920,
+    "height": 1080,
+    "cleanup_error": 0,
+    "uploaded": false,
+    "screen": "dark, upside down",
+    "reboot": "one reported on shutter, not reproduced in connected retest"
+  }
 }

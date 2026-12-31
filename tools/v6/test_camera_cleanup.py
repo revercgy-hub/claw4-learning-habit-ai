@@ -29,6 +29,14 @@ def production_method(source: str, signature: str) -> str:
 
 
 class CameraCleanupTest(unittest.TestCase):
+    def test_paper_preview_matches_rotated_photo(self):
+        OUT.mkdir(parents=True, exist_ok=True)
+        exe = OUT / "photo_pixels.exe"
+        subprocess.run([str(CXX), "-std=c++17", "-I", str(BOARD.parent),
+                        str(FIXTURE.with_name("photo_pixels_test.cc")), "-o", str(exe)],
+                       check=True, capture_output=True)
+        subprocess.run([str(exe)], check=True)
+
     def test_real_camera_methods_with_faults(self):
         self.assertTrue(CXX.is_file(), f'C++ compiler missing: {CXX}')
         source = BOARD.read_text(encoding='utf-8')

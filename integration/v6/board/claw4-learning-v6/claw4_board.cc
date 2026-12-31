@@ -876,7 +876,17 @@ class Claw4Board final : public WifiBoard {
                 photo::failure="没有收到画面，请重试";
                 failed_stage="preview";
                 const auto end=esp_timer_get_time()+90000000LL;
-                int warmup=5;
+                // OV2710 defaults to 48. Raise the sensor exposure target for paper.
+                v4l2_ext_control ae{};
+                ae.id=V4L2_CID_CAMERA_AE_LEVEL;
+                ae.value=84;
+                v4l2_ext_controls settings{};
+                settings.ctrl_class=V4L2_CID_USER_CLASS;
+                settings.count=1;
+                settings.controls=&ae;
+                const int ae_result=ioctl(fd,VIDIOC_S_EXT_CTRLS,&settings);
+                ESP_LOGI("Claw4V6","CAMERA_DIAGNOSTIC exposure=%d",ae_result==0?84:0);
+                int warmup=8;
                 int dropped=0;
                 while(!photo::stop && esp_timer_get_time()<end){
                     v4l2_buffer frame{};
@@ -910,7 +920,19 @@ class Claw4Board final : public WifiBoard {
                         if(photo::phase==photo::Phase::Starting)
                             ESP_LOGI("Claw4V6","CAMERA_DIAGNOSTIC preview_ready=1");
                         bool snap=photo::phase==photo::Phase::Snap;
-                        captured=photo::consume(buffers[frame.index].address,frame.bytesused,pix.width,pix.height);
+                        if(snap){
+                            // Keep the MMAP allocation until encoding finishes. STREAMOFF
+                            // stops CSI DMA and resets the queues without unmapping pixels.
+                            if(ioctl(fd,VIDIOC_STREAMOFF,&type)!=0){
+                                capture_error=errno;
+                                failed_stage="freeze";
+                                photo::failure="画面冻结失败，请重试";
+                                break;
+                            }
+                            streaming=false;
+                        }
+                        captured=photo::consume(buffers[frame.index].address,frame.bytesused,
+                                                pix.width,pix.height,snap);
                         if(captured || snap){
                             if(!captured){
                                 failed_stage="jpeg";
@@ -1146,7 +1168,7 @@ class Claw4Board final : public WifiBoard {
         camera_panel_io_=io;
         photo::start=[]{
             auto* board=static_cast<Claw4Board*>(&Board::GetInstance());
-            if(xTaskCreatePinnedToCore(CameraDiagnosticTask, "photo_capture", 10240, board,
+            if(xTaskCreatePinnedToCore(CameraDiagnosticTask, "photo_capture", 16384, board,
                                        tskIDLE_PRIORITY + 4, nullptr, board->camera_dma_core_)!=pdPASS){
                 photo::phase=photo::Phase::Failed;
                 photo::running=false;

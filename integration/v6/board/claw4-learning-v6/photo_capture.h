@@ -1,5 +1,6 @@
 #pragma once
 #include "photo_session.h"
+#include "photo_pixels.h"
 #include <driver/jpeg_encode.h>
 namespace photo {
 inline bool encode(uint8_t* pixels,int w,int h) {
@@ -21,17 +22,16 @@ inline bool encode(uint8_t* pixels,int w,int h) {
     jpeg_del_encoder_engine(engine);
     return ok;
 }
-inline bool consume(void* addr,size_t len,int w,int h) {
+inline bool consume(void* addr,size_t len,int w,int h,bool snap) {
     if(!preview || !addr || len<size_t(w)*h*2) return false;
     auto* src=static_cast<uint16_t*>(addr);
     {
         std::lock_guard guard(preview_lock);
-        for(int y=0;y<height;++y){
-            auto* row=src+(y*h/height)*w;
-            for(int x=0;x<width;++x) preview[y*width+x]=row[x*w/width];
-        }
+        renderPreview(src,w,h,preview,width,height);
     }
     if(phase==Phase::Starting) phase=Phase::Live;
-    return phase==Phase::Snap && !stop && encode(static_cast<uint8_t*>(addr),w,h);
+    if(!snap || stop) return false;
+    prepareStill(src,size_t(w)*h);
+    return !stop && encode(static_cast<uint8_t*>(addr),w,h);
 }
 } // namespace photo
