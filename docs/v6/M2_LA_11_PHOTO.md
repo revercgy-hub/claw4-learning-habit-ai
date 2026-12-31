@@ -40,7 +40,7 @@ if ($LASTEXITCODE) { throw 'build failed' }
 $lf="$priv/photo-test/lf"; & $idfPy "$lf/tools/v6/verify_accelerator_build.py" --source ../v6/pic2 --ca "$priv/family-live/ca.pem" --origin https://192.168.3.100:8744 --live-table "$priv/partition.bin" --require-photo
 ```
 
-[构建证据](M2_LA_11_PHOTO_BUILD.json) 仅验证 ota_0，不能写入较小的 ota_1。未刷机，未改配对或 NVS。
+[修订构建证据](M2_LA_11_PHOTO_FIX_BUILD.json) 仅验证 ota_0，不能写入较小的 ota_1。[真机启动](M2_LA_11_PHOTO_FIX_BOOT.json) 已验证，未改配对或 NVS。
 
 ## 网关与加速器
 

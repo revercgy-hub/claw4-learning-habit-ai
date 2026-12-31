@@ -1,0 +1,17 @@
+{
+  "sha256": "e93ea1f352e6dd4cd4bdd8d83b3c57f72050cc38760a209cfc51fe847101085e",
+  "size": 7958384,
+  "offset": "0x200000",
+  "protected_matches": 7,
+  "source": "1319bfa",
+  "date": "2026-12-31",
+  "boot_elf_prefix": "28cf877ae",
+  "verification": "ROM device MD5, no full byte readback",
+  "family_bound": true,
+  "accelerator_status": [
+    200,
+    200
+  ],
+  "camera": "pending",
+  "production_photo_service": "not deployed"
+}
