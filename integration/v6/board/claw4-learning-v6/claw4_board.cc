@@ -879,13 +879,15 @@ class Claw4Board final : public WifiBoard {
                 // OV2710 defaults to 48. Raise the sensor exposure target for paper.
                 v4l2_ext_control ae{};
                 ae.id=V4L2_CID_CAMERA_AE_LEVEL;
-                ae.value=84;
+                ae.value=120;
                 v4l2_ext_controls settings{};
                 settings.ctrl_class=V4L2_CID_USER_CLASS;
                 settings.count=1;
                 settings.controls=&ae;
                 const int ae_result=ioctl(fd,VIDIOC_S_EXT_CTRLS,&settings);
-                ESP_LOGI("Claw4V6","CAMERA_DIAGNOSTIC exposure=%d",ae_result==0?84:0);
+                ESP_LOGI("Claw4V6","CAMERA_DIAGNOSTIC exposure=%d",ae_result==0?int(ae.value):0);
+                photo::PaperTone tone;
+                unsigned frame_no=0;
                 int warmup=8;
                 int dropped=0;
                 while(!photo::stop && esp_timer_get_time()<end){
@@ -920,6 +922,18 @@ class Claw4Board final : public WifiBoard {
                         if(photo::phase==photo::Phase::Starting)
                             ESP_LOGI("Claw4V6","CAMERA_DIAGNOSTIC preview_ready=1");
                         bool snap=photo::phase==photo::Phase::Snap;
+                        if(snap || frame_no++%12==0){
+                            tone.meter(static_cast<const uint16_t*>(buffers[frame.index].address),
+                                       pix.width,pix.height,snap);
+                            const int next=tone.exposure(ae.value);
+                            if(!snap && ae_result==0 && next!=ae.value){
+                                const int previous=ae.value;
+                                ae.value=next;
+                                if(ioctl(fd,VIDIOC_S_EXT_CTRLS,&settings)!=0) ae.value=previous;
+                            }
+                            ESP_LOGI("Claw4V6","CAMERA_DIAGNOSTIC paper_level=%d target=%d",
+                                     tone.light,int(ae.value));
+                        }
                         if(snap){
                             // Keep the MMAP allocation until encoding finishes. STREAMOFF
                             // stops CSI DMA and resets the queues without unmapping pixels.
@@ -932,7 +946,7 @@ class Claw4Board final : public WifiBoard {
                             streaming=false;
                         }
                         captured=photo::consume(buffers[frame.index].address,frame.bytesused,
-                                                pix.width,pix.height,snap);
+                                                pix.width,pix.height,snap,tone);
                         if(captured || snap){
                             if(!captured){
                                 failed_stage="jpeg";

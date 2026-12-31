@@ -22,18 +22,19 @@ inline bool encode(uint8_t* pixels,int w,int h) {
     jpeg_del_encoder_engine(engine);
     return ok;
 }
-inline bool consume(void* addr,size_t len,int w,int h,bool snap) {
+inline bool consume(void* addr,size_t len,int w,int h,bool snap, const PaperTone& tone) {
     if(!preview || !addr || len<size_t(w)*h*2) return false;
     auto* src=static_cast<uint16_t*>(addr);
     auto* target=preview+slots.writer*width*height;
-    renderPreview(src,w,h,target,width,height);
+    renderPreview(src,w,h,target,width,height,tone);
+    if(snap) quality=assess(target,width,height,tone.light);
     {
         std::lock_guard guard(preview_lock);
         slots.publish();
     }
     if(phase==Phase::Starting) phase=Phase::Live;
     if(!snap || stop) return false;
-    prepareStill(src,size_t(w)*h);
+    prepareStill(src,size_t(w)*h,tone);
     return !stop && encode(static_cast<uint8_t*>(addr),w,h);
 }
 } // namespace photo

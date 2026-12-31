@@ -17,6 +17,7 @@ inline std::string jpeg, student, today, name;
 inline int64_t revision;
 inline std::atomic<int> upload_code{0};
 inline bool page=false;
+inline Quality quality=Quality::Good;
 // Written by the worker before publishing Failed. Only point to static text.
 inline const char* failure="相机未启动，请重试";
 inline void (*start)()=nullptr;

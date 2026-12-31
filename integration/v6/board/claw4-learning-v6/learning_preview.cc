@@ -736,7 +736,10 @@ void tick(lv_timer_t* timer){
   lv_label_set_text(mode_text,photo::page?"整页模式":"单题模式");
   lv_label_set_text(main_text,phase==P::Live?"拍照":phase==P::Retry?"重新上传":"确认上传");
   lv_label_set_text(msg,phase==P::Starting?"正在打开相机":phase==P::Live?"对准题目，保持画面清晰":
-    phase==P::Snap?"正在处理照片":phase==P::Frozen?"确认学生和照片后，上传到家庭错题箱":
+    phase==P::Snap?"正在处理照片":phase==P::Frozen && photo::quality==photo::Quality::Dark?"光线太暗，建议补光重拍":
+    phase==P::Frozen && photo::quality==photo::Quality::Glare?"纸面反光，请调整角度重拍":
+    phase==P::Frozen && photo::quality==photo::Quality::LowDetail?"文字可能不清晰，建议靠近并拿稳":
+    phase==P::Frozen?"确认学生和照片后，上传到家庭错题箱":
     phase==P::Failed?photo::failure:phase==P::Saved?"已保存，请在加速器错题本确认":
     phase==P::Full?"待整理已满，请先整理再拍摄":
     phase==P::Retry && (photo::upload_code==404 || photo::upload_code==405)?"家庭拍照服务尚未开启":

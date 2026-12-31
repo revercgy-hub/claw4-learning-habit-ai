@@ -16,21 +16,33 @@ int main() {
             assert(slots.front!=slots.writer && slots.front!=slots.pending);
         }
     }
-    static_assert(paper(0) == 0 && paper(0xffff) == 0xffff);
-    static_assert(paper(0x8410) > 0x8410);
-    for (unsigned peak : {31u, 63u}) {
-        for (unsigned i = 1; i <= peak; ++i) {
-            assert(lift(i, peak) >= i && lift(i, peak) <= peak);
-            assert(lift(i, peak) >= lift(i - 1, peak));
+    PaperTone paper;
+    for(int peak : {31,63}) {
+        for(int ref=0;ref<=255;++ref){
+            assert(paper.map(0,peak,ref)==0 && paper.map(peak,peak,ref)==peak);
+            for(int i=1;i<=peak;++i) assert(paper.map(i,peak,ref)>=paper.map(i-1,peak,ref));
         }
     }
+    constexpr uint16_t cast=(4<<11)|(18<<5)|10;
+    std::vector<uint16_t> sample(96*96,cast);
+    paper.meter(sample.data(),96,96);
+    auto corrected=paper(cast);
+    assert((corrected>>11)>=26 && ((corrected>>5)&63)>=54 && (corrected&31)>=27);
+    assert(paper.exposure(120)>120 && paper.exposure(156)==156);
+    assert(assess(sample.data(),96,96,30)==Quality::Dark);
+    assert(assess(sample.data(),96,96,110)==Quality::LowDetail);
+    sample.assign(96*96,0xffff);
+    assert(assess(sample.data(),96,96,252)==Quality::Glare);
+    for(int i=0;i<96*96;i+=7) sample[i]=0;
+    assert(assess(sample.data(),96,96,155)==Quality::Good);
     constexpr int w = 1920, h = 1080, dw = 640, dh = 360;
     std::vector<uint16_t> frame(w * h), preview(dw * dh);
     for (size_t i = 0; i < frame.size(); ++i) frame[i] = uint16_t(i * 101);
     const auto original = frame;
-    renderPreview(frame.data(), w, h, preview.data(), dw, dh);
+    paper.meter(frame.data(),w,h,true);
+    renderPreview(frame.data(), w, h, preview.data(), dw, dh, paper);
     assert(frame == original);
-    prepareStill(frame.data(), frame.size());
+    prepareStill(frame.data(), frame.size(), paper);
     for (size_t i = 0; i < frame.size(); ++i)
         assert(frame[i] == paper(original[frame.size() - 1 - i]));
     for (int y = 0; y < dh; ++y)
