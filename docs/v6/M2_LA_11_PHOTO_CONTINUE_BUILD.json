@@ -1,0 +1,15 @@
+{
+  "target": "esp32p4",
+  "app_bytes": 7980928,
+  "app_sha256": "035ba08decaab72c7e0fadc7228c3b6ea0ceb9f91e53a0cad64edd535c608ef2",
+  "elf_sha256": "4a5ea186dbe8b0e6a54022b9eaaac218d0141cdbb62b5af84500a97a8b42ae75",
+  "ota_0_free_bytes": 1456256,
+  "manifest_sha256": "49e742c1be976549512d1bf9fe346a2d4b97849ca739ea1cad9e2c49825f4ed7",
+  "wifi_files": 23,
+  "live_table_sha256": "8e5a526458f90a2b32a28ca0162611ca680e7ac8ca49f8336999ad85b529521a",
+  "checked_units": 19,
+  "camera": "OV2710 1080p",
+  "photo_markers": true,
+  "ipa_controller": false,
+  "hardware_verified": false
+}

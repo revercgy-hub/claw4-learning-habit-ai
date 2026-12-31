@@ -29,6 +29,59 @@ def production_method(source: str, signature: str) -> str:
 
 
 class CameraCleanupTest(unittest.TestCase):
+    def test_retake_continue_and_upload_consent(self):
+        OUT.mkdir(parents=True, exist_ok=True)
+        ui = BOARD.with_name("learning_preview.cc").read_text(encoding="utf-8")
+        ui = ui[ui.index("namespace camera_ui {"):]
+        cpp = OUT / "camera_buttons.cc"
+        exe = cpp.with_suffix(".exe")
+        cpp.write_text(r'''
+#include <atomic>
+#include <cassert>
+#include <cstring>
+#include <string>
+enum class P { Idle, Starting, Live, Snap, Frozen, Failed, Queued, Sending, Saved, Retry };
+int starts=0,elapsed=700;
+namespace photo {
+std::atomic<bool> running{false},stop{false};
+std::atomic<P> phase{P::Idle};
+bool page=true;
+const char* failure;
+std::string jpeg;
+constexpr int width=1,height=1;
+unsigned short preview[3];
+struct {bool ready;} slots;
+void start(){++starts;}
+}
+using lv_event_t=int;
+int *mode,*image,*main_btn,*retry,buttons[3],frames,sample_at,shown_at;
+P shown;
+bool closing=false;
+void Show(int*,bool){}
+int* lv_event_get_target_obj(int* e){return e;}
+int lv_tick_elaps(int){return elapsed;}
+''' + production_method(ui, 'void begin(){') + '\n' +
+            production_method(ui, 'void click(lv_event_t* e){') + r'''
+int main(){
+  main_btn=buttons;retry=buttons+1;mode=buttons+2;
+  begin(); assert(starts==1);
+  for(auto state:{P::Frozen,P::Saved,P::Retry}){
+    shown=state;photo::phase=state;photo::jpeg="original";
+    click(state==P::Saved?main_btn:retry);
+    assert(starts==1 && photo::phase==P::Starting && photo::jpeg.empty() && photo::page);
+    shown=P::Live;photo::phase=P::Live;click(main_btn);
+    assert(photo::phase==P::Snap);
+    photo::phase=P::Frozen;click(main_btn);assert(photo::phase==P::Frozen);
+    shown=P::Frozen;elapsed=50;click(main_btn);assert(photo::phase==P::Frozen);
+    elapsed=700;click(main_btn);assert(photo::phase==P::Queued);
+  }
+  photo::stop=true;photo::running=false;shown=P::Saved;photo::phase=shown;
+  click(main_btn);assert(starts==2 && !photo::stop);
+}
+''', encoding='utf-8')
+        subprocess.run([str(CXX), '-std=c++17', str(cpp), '-o', str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
+
     def test_paper_preview_matches_rotated_photo(self):
         OUT.mkdir(parents=True, exist_ok=True)
         exe = OUT / "photo_pixels.exe"

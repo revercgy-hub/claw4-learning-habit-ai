@@ -875,7 +875,7 @@ class Claw4Board final : public WifiBoard {
 #ifdef CONFIG_CAMERA_OV2710
                 photo::failure="没有收到画面，请重试";
                 failed_stage="preview";
-                const auto end=esp_timer_get_time()+90000000LL;
+                auto end=esp_timer_get_time()+90000000LL;
                 // OV2710 defaults to 48. Raise the sensor exposure target for paper.
                 v4l2_ext_control ae{};
                 ae.id=V4L2_CID_CAMERA_AE_LEVEL;
@@ -957,8 +957,38 @@ class Claw4Board final : public WifiBoard {
                             if(!captured){
                                 failed_stage="jpeg";
                                 photo::failure="照片编码失败，请重拍";
+                                break;
                             }
-                            break;
+                            // CSI is stopped. Keep the descriptor, MMAP slots, XCLK and
+                            // sensor alive while reviewing, without collecting images.
+                            if(capture.best) heap_caps_free(capture.best);
+                            capture.best=nullptr;
+                            photo::phase=photo::Phase::Frozen;
+                            while(!photo::stop && photo::phase!=photo::Phase::Starting)
+                                vTaskDelay(pdMS_TO_TICKS(25));
+                            if(photo::stop) break;
+                            captured=false;
+                            capture.grid.valid=false;
+                            capture.burst={};
+                            capture.last=0;
+                            failed_stage="resume";
+                            photo::failure="恢复取景失败，请重试";
+                            // esp_video_stop_capture resets both V4L2 queues.
+                            for(uint32_t i=0;i<mapped_count;++i){
+                                v4l2_buffer slot{};
+                                slot.type=kType;
+                                slot.memory=V4L2_MEMORY_MMAP;
+                                slot.index=i;
+                                if(ioctl(fd,VIDIOC_QBUF,&slot)!=0){capture_error=errno;break;}
+                            }
+                            if(capture_error || photo::stop) break;
+                            if(ioctl(fd,VIDIOC_STREAMON,&type)!=0){capture_error=errno;break;}
+                            streaming=true;
+                            warmup=3;
+                            frame_no=0;
+                            end=esp_timer_get_time()+90000000LL;
+                            ESP_LOGI("Claw4V6","CAMERA_DIAGNOSTIC resume_stream=1");
+                            continue;
                         }
                         photo::failure="取景已超时，请重试";
                     }
@@ -1066,7 +1096,7 @@ class Claw4Board final : public WifiBoard {
                      int(xPortGetCoreID()), int(camera_dma_core_));
             if (!photo::stop && camera_panel_io_ &&
                 esp_lcd_nv3051f_replay_vendor_init(camera_panel_io_)==ESP_OK &&
-                !CaptureSingleCameraFrame()) photo::jpeg.clear();
+                !CaptureSingleCameraFrame() && !photo::stop) photo::jpeg.clear();
 #else
             CaptureSingleCameraFrame();
 #endif
@@ -1101,7 +1131,9 @@ class Claw4Board final : public WifiBoard {
     static void CameraDiagnosticTask(void* context) {
         static_cast<Claw4Board*>(context)->ProbeCameraSensor();
 #ifdef CONFIG_CAMERA_OV2710
-        photo::phase=photo::jpeg.empty()?photo::Phase::Failed:photo::Phase::Frozen;
+        // A paused stream may expire during an upload. Its network task owns
+        // the result and JPEG until it leaves Sending.
+        if(!photo::stop) photo::phase=photo::Phase::Failed;
         photo::running=false;
 #endif
         vTaskDelete(nullptr);

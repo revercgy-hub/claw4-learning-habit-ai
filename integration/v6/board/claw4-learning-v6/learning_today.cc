@@ -267,6 +267,12 @@ void Worker::Run() {
       }
 #endif
       photo::upload_code=code;
+      // The inbox transaction advances the selected workspace once. A 409
+      // still requires refresh, never blindly retry a stale student revision.
+      if(code==201){
+          ++photo::revision;
+          photo::saved_any=true;
+      }
       ESP_LOGI("claw4_today","CAMERA_DIAGNOSTIC upload_status=%d",code);
       photo::phase=code==201?photo::Phase::Saved:
           code==429?photo::Phase::Full:

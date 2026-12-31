@@ -678,7 +678,8 @@ P shown=P::Idle;
 uint32_t shown_at=0;
 uint32_t sample_at=0, frames=0;
 void begin(){
-  if(photo::running.exchange(true)) return;
+  const bool warm=photo::running.exchange(true);
+  if(warm && photo::stop) return;
   shown=P::Idle;
   photo::slots.ready=false;
   memset(photo::preview,0,3*photo::width*photo::height*2);
@@ -690,7 +691,7 @@ void begin(){
   photo::stop=false;
   photo::phase=P::Starting;
   Show(image,false);
-  photo::start();
+  if(!warm) photo::start();
 }
 void tick(lv_timer_t* timer){
   const auto phase=photo::phase.load();
@@ -702,7 +703,7 @@ void tick(lv_timer_t* timer){
     lv_obj_delete(root);
     root=nullptr;
     photo::clear();
-    if(phase==P::Saved) Application::GetInstance().Schedule([]{
+    if(photo::saved_any) Application::GetInstance().Schedule([]{
       HandleAcceleratorAction(v6::AcceleratorUiAction::Refresh);
     });
     return;
@@ -728,21 +729,25 @@ void tick(lv_timer_t* timer){
       }
     }
   }
-  if(shown==phase || ((phase==P::Frozen || phase==P::Failed) && photo::running)) return;
+  // Release the idle sensor without losing the frozen JPEG or upload result.
+  if(shown==phase && (phase==P::Frozen || phase==P::Retry || phase==P::Saved ||
+                     phase==P::Conflict || phase==P::Full) && lv_tick_elaps(shown_at)>=90000)
+      photo::stop=true;
+  if(shown==phase || (phase==P::Failed && photo::running)) return;
   shown=phase;
   shown_at=lv_tick_get();
-  Show(main_btn,phase==P::Live || phase==P::Frozen || phase==P::Retry);
+  Show(main_btn,phase==P::Live || phase==P::Frozen || phase==P::Retry || phase==P::Saved);
   Show(mode,phase==P::Live || phase==P::Starting);
-  Show(retry,!photo::running && (phase==P::Frozen || phase==P::Failed || phase==P::Retry));
+  Show(retry,phase==P::Frozen || phase==P::Failed || phase==P::Retry);
   lv_label_set_text(mode_text,photo::page?"整页模式":"单题模式");
-  lv_label_set_text(main_text,phase==P::Live?"拍照":phase==P::Retry?"重新上传":"确认上传");
+  lv_label_set_text(main_text,phase==P::Live?"拍照":phase==P::Retry?"重新上传":phase==P::Saved?"继续拍照":"确认上传");
   lv_label_set_text(msg,phase==P::Starting?"正在打开相机":phase==P::Live?"对准题目，保持画面清晰":
     phase==P::Snap?"请拿稳，正在选取清晰照片":phase==P::Frozen && photo::quality==photo::Quality::Dark?"光线太暗，建议补光重拍":
     phase==P::Frozen && photo::quality==photo::Quality::Motion?"画面有移动，建议拿稳重拍":
     phase==P::Frozen && photo::quality==photo::Quality::Glare?"纸面反光，请调整角度重拍":
     phase==P::Frozen && photo::quality==photo::Quality::LowDetail?"文字可能不清晰，建议调整距离重拍":
     phase==P::Frozen?"确认学生和照片后，上传到家庭错题箱":
-    phase==P::Failed?photo::failure:phase==P::Saved?"已保存，请在加速器错题本确认":
+    phase==P::Failed?photo::failure:phase==P::Saved?"已保存到待整理，可继续拍照":
     phase==P::Full?"待整理已满，请先整理再拍摄":
     phase==P::Retry && (photo::upload_code==404 || photo::upload_code==405)?"家庭拍照服务尚未开启":
     phase==P::Retry && photo::upload_code==413?"照片过大，请重拍":
@@ -759,7 +764,8 @@ void click(lv_event_t* e){
     // Never interpret a double tap on the shutter as upload consent.
     if(shown!=p || (p!=P::Live && lv_tick_elaps(shown_at)<600)) return;
     if(p==P::Live) photo::phase.compare_exchange_strong(p,P::Snap);
-    else if((p==P::Frozen || p==P::Retry) && !photo::running) photo::phase=P::Queued;
+    else if(p==P::Saved) begin();
+    else if(p==P::Frozen || p==P::Retry) photo::phase=P::Queued;
   }else if(b==retry){
     if(p==P::Frozen || p==P::Failed || p==P::Retry) begin();
   }else if(p!=P::Queued && p!=P::Sending) closing=true;
@@ -790,6 +796,7 @@ void OpenPhoto(){
   photo::student=sum->student; photo::name=sum->name;
   photo::today=sum->today; photo::revision=sum->revision;
   photo::page=false; closing=false;
+  photo::saved_any=false;
   root=lv_obj_create(host_panel); Surface(root,kPaper,0); lv_obj_set_size(root,720,720);
   auto* title=Label(root,("拍照录题 · "+photo::name).c_str(),40,44,kInk,true);
   lv_obj_set_width(title,408); lv_label_set_long_mode(title,LV_LABEL_LONG_MODE_DOTS);
