@@ -1,0 +1,18 @@
+{
+  "sha256": "e651e77a8d6f7fb5c72f7a2b2dfef82f65855935ee765b588318d1ba065aea0b",
+  "size": 7962384,
+  "offset": "0x200000",
+  "protected_matches": 7,
+  "firmware": "165a71e",
+  "date": "2026-12-31",
+  "verification": "ROM device MD5",
+  "boot_elf_prefix": "aff2c9243",
+  "family_bound": true,
+  "accelerator_http": 200,
+  "ae_requests": 0,
+  "cleanup_ok": 0,
+  "preview_count": 0,
+  "frame_count": 0,
+  "frame_errors": 0,
+  "production_photo_service": "active, new photo pending"
+}
