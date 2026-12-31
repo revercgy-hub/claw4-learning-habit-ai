@@ -12,7 +12,35 @@ constexpr uint16_t paper(uint16_t rgb) {
     return static_cast<uint16_t>((lift(rgb >> 11,31) << 11) |
                                (lift((rgb >> 5) & 63,63) << 5) | lift(rgb & 31,31));
 }
+// The producer and LVGL only exchange slot indices under preview_lock.
+// A slow display discards old previews without blocking the sensor.
+struct PreviewSlots {
+    unsigned front=0, pending=1, writer=2;
+    bool ready=false;
+    void publish(){
+        unsigned old=pending;
+        pending=writer;
+        writer=old;
+        ready=true;
+    }
+    bool acquire(){
+        if(!ready) return false;
+        unsigned old=front;
+        front=pending;
+        pending=old;
+        ready=false;
+        return true;
+    }
+};
 inline void renderPreview(const uint16_t* src, int w, int h, uint16_t* dst, int dw, int dh) {
+    if(w==3*dw && h==3*dh) {
+        // Downsample at pixel centers without per-pixel division.
+        for(int y=0;y<dh;++y) {
+            const auto* row=src+(h-2-3*y)*w;
+            for(int x=0;x<dw;++x) *dst++=paper(row[w-2-3*x]);
+        }
+        return;
+    }
     for(int y=0;y<dh;++y) {
         int sy=h-1-((2*y+1)*h)/(2*dh);
         for(int x=0;x<dw;++x) {

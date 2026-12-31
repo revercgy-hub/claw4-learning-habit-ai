@@ -1,0 +1,18 @@
+{
+  "sha256": "0f2ede2076368a3d1929c6ad5173dfa550b71aff4240ac4b0d95e9a0729f7ebd",
+  "size": 7960304,
+  "offset": "0x200000",
+  "protected_matches": 7,
+  "firmware": "bbec23b",
+  "date": "2026-12-31",
+  "verification": "ROM device MD5",
+  "boot_elf_prefix": "bcddf0726",
+  "family_bound": true,
+  "accelerator_http": 200,
+  "ae_requests": 0,
+  "cleanup_ok": 0,
+  "preview_count": 0,
+  "frame_count": 0,
+  "frame_errors": 0,
+  "production_photo_service": "not deployed"
+}

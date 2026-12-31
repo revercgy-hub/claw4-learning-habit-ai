@@ -943,7 +943,8 @@ class Claw4Board final : public WifiBoard {
                         photo::failure="取景已超时，请重试";
                     }
                     if(ioctl(fd,VIDIOC_QBUF,&frame)!=0){capture_error=errno;failed_stage="requeue";break;}
-                    vTaskDelay(pdMS_TO_TICKS(40));
+                    // DQBUF paces capture at the sensor rate.
+                    taskYIELD();
                 }
                 frame_width=pix.width; frame_height=pix.height;
                 frame_format=pix.pixelformat; frame_bytes=kMaxFrameBytes;

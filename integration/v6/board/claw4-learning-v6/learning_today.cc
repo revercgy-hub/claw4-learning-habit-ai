@@ -266,6 +266,8 @@ void Worker::Run() {
         client.clearAuth();
       }
 #endif
+      photo::upload_code=code;
+      ESP_LOGI("claw4_today","CAMERA_DIAGNOSTIC upload_status=%d",code);
       photo::phase=code==201?photo::Phase::Saved:
           code==429?photo::Phase::Full:
           (code==403 || code==409)?photo::Phase::Conflict:photo::Phase::Retry;

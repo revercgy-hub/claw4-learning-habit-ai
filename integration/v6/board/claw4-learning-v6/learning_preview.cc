@@ -676,9 +676,12 @@ lv_image_dsc_t pixels{};
 bool closing=false;
 P shown=P::Idle;
 uint32_t shown_at=0;
+uint32_t sample_at=0, frames=0;
 void begin(){
   if(photo::running.exchange(true)) return;
   shown=P::Idle;
+  photo::slots.ready=false;
+  frames=sample_at=0;
   Show(main_btn,false);
   Show(retry,false);
   photo::failure="相机未启动，请重试";
@@ -704,10 +707,25 @@ void tick(lv_timer_t* timer){
     return;
   }
   if(phase==P::Live || (phase==P::Frozen && shown!=phase)){
-    std::lock_guard guard(photo::preview_lock);
-    memcpy(const_cast<uint8_t*>(pixels.data),photo::preview,pixels.data_size);
-    lv_obj_invalidate(image);
-    Show(image,true);
+    bool fresh;
+    {
+      std::lock_guard guard(photo::preview_lock);
+      fresh=photo::slots.acquire();
+      if(fresh) pixels.data=reinterpret_cast<const uint8_t*>(photo::preview)+
+          photo::slots.front*pixels.data_size;
+    }
+    if(fresh) {
+      lv_obj_invalidate(image);
+      Show(image,true);
+      if(!sample_at) sample_at=lv_tick_get();
+      ++frames;
+      if(lv_tick_elaps(sample_at)>=3000) {
+        ESP_LOGI(kTag,"CAMERA_DIAGNOSTIC preview_updates=%u elapsed_ms=%u",
+                 unsigned(frames),unsigned(lv_tick_elaps(sample_at)));
+        frames=0;
+        sample_at=lv_tick_get();
+      }
+    }
   }
   if(shown==phase || ((phase==P::Frozen || phase==P::Failed) && photo::running)) return;
   shown=phase;
@@ -721,6 +739,9 @@ void tick(lv_timer_t* timer){
     phase==P::Snap?"正在处理照片":phase==P::Frozen?"确认学生和照片后，上传到家庭错题箱":
     phase==P::Failed?photo::failure:phase==P::Saved?"已保存，请在加速器错题本确认":
     phase==P::Full?"待整理已满，请先整理再拍摄":
+    phase==P::Retry && (photo::upload_code==404 || photo::upload_code==405)?"家庭拍照服务尚未开启":
+    phase==P::Retry && photo::upload_code==413?"照片过大，请重拍":
+    phase==P::Retry && photo::upload_code==401?"授权失效，请返回同步":
     phase==P::Retry?"上传未确认，请检查网络和服务":phase==P::Conflict?"档案已变化，请返回刷新":"正在上传，请稍候");
   lv_obj_align(msg,LV_ALIGN_TOP_MID,0,508);
 }
@@ -754,7 +775,7 @@ void OpenPhoto(){
      runtime->accel.busy() || !runtime->backend_authorized || !lvgl_port_lock(300)) return;
   if(root || !lv_obj_is_visible(host_panel)){lvgl_port_unlock();return;}
   auto size=photo::width*photo::height*2;
-  photo::preview=static_cast<uint16_t*>(heap_caps_calloc(2,size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+  photo::preview=static_cast<uint16_t*>(heap_caps_calloc(3,size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
   if(!photo::preview){
     auto* notice=Label(host_panel,"内存不足，请稍后再试",0,0,kInk,true);
     lv_obj_center(notice);
@@ -773,14 +794,14 @@ void OpenPhoto(){
   pixels.header.cf=LV_COLOR_FORMAT_RGB565;
   pixels.header.w=photo::width; pixels.header.h=photo::height;
   pixels.header.stride=photo::width*2;
-  pixels.data_size=size; pixels.data=reinterpret_cast<uint8_t*>(photo::preview)+size;
+  pixels.data_size=size; pixels.data=reinterpret_cast<uint8_t*>(photo::preview);
   image=lv_image_create(root); lv_image_set_src(image,&pixels); lv_obj_set_pos(image,40,122);
   msg=Label(root,"正在打开相机",230,508,kInk);
   button(40,582,154,"返回",kLilac);
   retry=button(208,582,156,"重拍",kMint);
   main_btn=button(378,582,302,"拍照",0xFFCF80,&main_text);
   Show(retry,false); Show(main_btn,false);
-  lv_timer_create(tick,100,nullptr);
+  lv_timer_create(tick,33,nullptr);
   begin();
   lvgl_port_unlock();
 }

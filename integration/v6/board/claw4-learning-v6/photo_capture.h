@@ -25,9 +25,11 @@ inline bool encode(uint8_t* pixels,int w,int h) {
 inline bool consume(void* addr,size_t len,int w,int h,bool snap) {
     if(!preview || !addr || len<size_t(w)*h*2) return false;
     auto* src=static_cast<uint16_t*>(addr);
+    auto* target=preview+slots.writer*width*height;
+    renderPreview(src,w,h,target,width,height);
     {
         std::lock_guard guard(preview_lock);
-        renderPreview(src,w,h,preview,width,height);
+        slots.publish();
     }
     if(phase==Phase::Starting) phase=Phase::Live;
     if(!snap || stop) return false;

@@ -4,6 +4,18 @@
 
 int main() {
     using namespace photo;
+    PreviewSlots slots;
+    assert(!slots.acquire());
+    for(int i=0;i<500;++i) {
+        unsigned displayed=slots.front;
+        unsigned newest=slots.writer;
+        slots.publish();
+        assert(slots.front==displayed && slots.writer!=displayed && slots.writer!=slots.pending);
+        if(i%3==0) {
+            assert(slots.acquire() && slots.front==newest && !slots.acquire());
+            assert(slots.front!=slots.writer && slots.front!=slots.pending);
+        }
+    }
     static_assert(paper(0) == 0 && paper(0xffff) == 0xffff);
     static_assert(paper(0x8410) > 0x8410);
     for (unsigned peak : {31u, 63u}) {
