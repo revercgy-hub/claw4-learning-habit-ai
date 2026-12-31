@@ -1,0 +1,20 @@
+{
+  "sha256": "8db39cde703dd16164c0c5ab42def3aadc17cd1def499b4def03ade99d4a80f2",
+  "size": 7959440,
+  "offset": "0x200000",
+  "protected_matches": 7,
+  "firmware": "9ed4c53",
+  "date": "2026-12-31",
+  "verification": "ROM device MD5",
+  "boot_elf_prefix": "d6794bf84",
+  "family_bound": true,
+  "accelerator_http": 200,
+  "preview_count": 1,
+  "frame_count": 0,
+  "frame_errors": 0,
+  "production_photo_service": "not deployed",
+  "sensor": "OV2710",
+  "stream_core": 0,
+  "display_core": 0,
+  "serial_end": "all USB serial ports disconnected after first preview, shutter unverified"
+}

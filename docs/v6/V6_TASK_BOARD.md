@@ -1,5 +1,9 @@
 # V6 唯一阶段看板
 
+## 2026-12-31 · M2-LA-11 真机取景首帧
+
+[构建](M2_LA_11_PHOTO_DMA_BUILD.json) · [刷写与启动](M2_LA_11_PHOTO_DMA_BOOT.json)。前版 CSI 启动时共享 DMA 中断申请失败。9ed4c53 固定相机与屏幕同核，主机 281 项通过。真机写入及七区保护检查通过，原配对与学习同步正常。串口确认 OV2710、stream_core=0、display_core=0 和 preview_ready=1。之后 Windows 全部串口离线，未采集到快门结果。画质、重拍、退出与正式上传另验。
+
 ## 2026-12-31 · M2-LA-11 关闭不兼容的自动图像处理控制器
 
 [修订构建](M2_LA_11_PHOTO_FIX_BUILD.json) · [启动核对](M2_LA_11_PHOTO_FIX_BOOT.json)。1319bfa 已刷入，ROM 整包校验、七区保护、家庭配对和原有学习同步通过。主机回归 281 项通过。拍照与上传另验。
