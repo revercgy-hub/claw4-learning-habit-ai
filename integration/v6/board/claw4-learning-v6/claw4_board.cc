@@ -696,6 +696,9 @@ class Claw4Board final : public WifiBoard {
         int cleanup_error = 0;
         const char* failed_stage = "open";
         int capture_error = 0;
+#ifdef CONFIG_CAMERA_OV2710
+        photo::failure="相机打开失败，请重试";
+#endif
         int fd = open(ESP_VIDEO_MIPI_CSI_DEVICE_NAME, O_RDONLY);
         if (fd >= 0) {
             do {
@@ -717,6 +720,7 @@ class Claw4Board final : public WifiBoard {
 #ifdef CONFIG_CAMERA_OV2710
                 v4l2_format format{};
                 format.type=kType;
+                photo::failure="相机画面格式不支持";
                 failed_stage="preview_format";
                 if(ioctl(fd,VIDIOC_G_FMT,&format)!=0){capture_error=errno;break;}
                 auto& pix=format.fmt.pix;
@@ -794,6 +798,9 @@ class Claw4Board final : public WifiBoard {
                 }
 
 #endif
+#ifdef CONFIG_CAMERA_OV2710
+                photo::failure="相机缓冲区准备失败";
+#endif
                 v4l2_requestbuffers request{};
                 request.count = kBufferCount;
                 request.type = kType;
@@ -854,6 +861,9 @@ class Claw4Board final : public WifiBoard {
                     break;
                 }
 
+#ifdef CONFIG_CAMERA_OV2710
+                photo::failure="视频流启动失败，请重试";
+#endif
                 int type = kType;
                 failed_stage = "stream_on";
                 if (ioctl(fd, VIDIOC_STREAMON, &type) != 0) {
@@ -863,25 +873,54 @@ class Claw4Board final : public WifiBoard {
                 streaming = true;
 
 #ifdef CONFIG_CAMERA_OV2710
+                photo::failure="没有收到画面，请重试";
                 failed_stage="preview";
                 const auto end=esp_timer_get_time()+90000000LL;
                 int warmup=5;
+                int dropped=0;
                 while(!photo::stop && esp_timer_get_time()<end){
                     v4l2_buffer frame{};
                     frame.type=kType;
                     frame.memory=V4L2_MEMORY_MMAP;
-                    if(ioctl(fd,VIDIOC_DQBUF,&frame)!=0 || frame.index>=mapped_count ||
-                       frame.flags & V4L2_BUF_FLAG_ERROR ||
-                       frame.bytesused<kMaxFrameBytes || frame.bytesused>buffers[frame.index].length){
-                        capture_error=EIO; break;
+                    if(ioctl(fd,VIDIOC_DQBUF,&frame)!=0){
+                        capture_error=errno;
+                        photo::failure="画面接收中断，请重试";
+                        failed_stage="dequeue";
+                        break;
                     }
-                    if(warmup>0) --warmup;
+                    if(frame.index>=mapped_count || frame.bytesused>buffers[frame.index].length){
+                        capture_error=EOVERFLOW;
+                        failed_stage="frame_bounds";
+                        break;
+                    }
+                    // CSI can return empty buffers while the sensor settles.
+                    // Never present a partial frame or let repeated drops hang the UI.
+                    if((frame.flags & V4L2_BUF_FLAG_ERROR) || frame.bytesused<kMaxFrameBytes){
+                        if(++dropped>=8){
+                            ESP_LOGW("Claw4V6","CAMERA_DIAGNOSTIC invalid frame bytes=%u flags=%u",
+                                     unsigned(frame.bytesused),unsigned(frame.flags));
+                            capture_error=EIO;
+                            failed_stage="short_frame";
+                            photo::failure="画面不完整，请重试";
+                            break;
+                        }
+                    } else if(warmup>0) --warmup;
                     else {
+                        dropped=0;
+                        if(photo::phase==photo::Phase::Starting)
+                            ESP_LOGI("Claw4V6","CAMERA_DIAGNOSTIC preview_ready=1");
                         bool snap=photo::phase==photo::Phase::Snap;
                         captured=photo::consume(buffers[frame.index].address,frame.bytesused,pix.width,pix.height);
-                        if(captured || snap) break;
+                        if(captured || snap){
+                            if(!captured){
+                                failed_stage="jpeg";
+                                photo::failure="照片编码失败，请重拍";
+                            }
+                            break;
+                        }
+                        photo::failure="取景已超时，请重试";
                     }
-                    if(ioctl(fd,VIDIOC_QBUF,&frame)!=0){capture_error=errno;break;}
+                    if(ioctl(fd,VIDIOC_QBUF,&frame)!=0){capture_error=errno;failed_stage="requeue";break;}
                     vTaskDelay(pdMS_TO_TICKS(40));
                 }
                 frame_width=pix.width; frame_height=pix.height;
@@ -979,6 +1018,9 @@ class Claw4Board final : public WifiBoard {
             ESP_LOGI("Claw4V6", "CAMERA_DIAGNOSTIC sensor_stack_initialized=1");
 #ifdef CONFIG_CAMERA_OV2710
             vTaskDelay(pdMS_TO_TICKS(120));
+            photo::failure="屏幕恢复失败，请重试";
+            ESP_LOGI("Claw4V6", "CAMERA_DIAGNOSTIC stream_core=%d display_core=%d",
+                     int(xPortGetCoreID()), int(camera_dma_core_));
             if (!photo::stop && camera_panel_io_ &&
                 esp_lcd_nv3051f_replay_vendor_init(camera_panel_io_)==ESP_OK &&
                 !CaptureSingleCameraFrame()) photo::jpeg.clear();
@@ -991,6 +1033,9 @@ class Claw4Board final : public WifiBoard {
                          esp_err_to_name(deinit_error));
             }
         } else {
+#ifdef CONFIG_CAMERA_OV2710
+            photo::failure="相机初始化失败，请重试";
+#endif
             ESP_LOGW("Claw4V6", "CAMERA_DIAGNOSTIC sensor_stack_initialized=0 error=%s frame_capture=0",
                      esp_err_to_name(error));
         }
@@ -1020,6 +1065,7 @@ class Claw4Board final : public WifiBoard {
     }
 #ifdef CONFIG_CAMERA_OV2710
     esp_lcd_panel_io_handle_t camera_panel_io_=nullptr;
+    BaseType_t camera_dma_core_=0;
 #endif
     void LaunchCameraDiagnostic() {
         constexpr uint32_t kStackSize = 4096;
@@ -1094,10 +1140,14 @@ class Claw4Board final : public WifiBoard {
         ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
         display_ = new Claw4Display(io, panel);
 #ifdef CONFIG_CAMERA_OV2710
+        // LCD DPI and CSI share the dw_gdma0 private interrupt group.
+        // Request and release both channels from the same CPU.
+        camera_dma_core_=xPortGetCoreID();
         camera_panel_io_=io;
         photo::start=[]{
             auto* board=static_cast<Claw4Board*>(&Board::GetInstance());
-            if(xTaskCreate(CameraDiagnosticTask,"photo_capture",10240,board,2,nullptr)!=pdPASS){
+            if(xTaskCreatePinnedToCore(CameraDiagnosticTask, "photo_capture", 10240, board,
+                                       tskIDLE_PRIORITY + 4, nullptr, board->camera_dma_core_)!=pdPASS){
                 photo::phase=photo::Phase::Failed;
                 photo::running=false;
             }

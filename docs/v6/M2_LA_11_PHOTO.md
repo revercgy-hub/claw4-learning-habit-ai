@@ -4,6 +4,12 @@
 
 首版 11a3d9da 已停用。ESP32-P4 v1.3 在识别 OV2710 后执行 create_ipa_array 时遇到非法指令。该镜像仍保留作故障追踪，不能作为恢复镜像。回滚基线是此前的家庭版 a68b62d9。修订配置保留硬件 ISP，禁止启动可选的自动图像处理控制器。构建验证同时核对配置和 ELF，避免重新引入该代码路径。拍摄亮度和色彩需另行验收。
 
+## 视频流启动失败与修订
+
+e93ea1f3 真机已识别 OV2710，启动 CSI 时报告 dw_gdma_install_channel_interrupt 分配失败、stream_on error=16。屏幕 DPI 和摄像头 CSI 使用同一 DW-GDMA 私有中断组。原厂 camera_worker_task 固定在 CPU0，移植时用的 xTaskCreate 允许任务迁移。现以屏幕初始化核心为准固定相机任务，保持申请和清理在同一核心。保留硬件 ISP 和原先的控制器禁用规则。
+
+串口按 stream_core / display_core、preview_ready=1、frame_capture=1 依次检查任务所在核、完整取景帧和编码。只有清理成功且用户确认画面正常才算通过。启动丢帧最多允许连续七帧，第八帧仍无效则退出。短帧不可交给显示或编码器。
+
 ## 使用与数据
 
 1. 同步家庭学生，在学习打卡底部选择拍照录题，核对姓名后选择单题或整页。相机按需开启，640 × 360 预览，拍摄后关停。返回或重拍不提交，快门切换到确认按钮时有 600 ms 防连点保护。
@@ -40,7 +46,7 @@ if ($LASTEXITCODE) { throw 'build failed' }
 $lf="$priv/photo-test/lf"; & $idfPy "$lf/tools/v6/verify_accelerator_build.py" --source ../v6/pic2 --ca "$priv/family-live/ca.pem" --origin https://192.168.3.100:8744 --live-table "$priv/partition.bin" --require-photo
 ```
 
-[修订构建证据](M2_LA_11_PHOTO_FIX_BUILD.json) 仅验证 ota_0，不能写入较小的 ota_1。[真机启动](M2_LA_11_PHOTO_FIX_BOOT.json) 已验证，未改配对或 NVS。
+[DMA 修订构建](M2_LA_11_PHOTO_DMA_BUILD.json) 仅验证 ota_0，不能写入较小的 ota_1。[前版启动记录](M2_LA_11_PHOTO_FIX_BOOT.json) 仅验证启动与学习同步。
 
 ## 网关与加速器
 

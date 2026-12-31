@@ -681,6 +681,7 @@ void begin(){
   shown=P::Idle;
   Show(main_btn,false);
   Show(retry,false);
+  photo::failure="相机未启动，请重试";
   photo::jpeg.clear();
   photo::stop=false;
   photo::phase=P::Starting;
@@ -718,7 +719,7 @@ void tick(lv_timer_t* timer){
   lv_label_set_text(main_text,phase==P::Live?"拍照":phase==P::Retry?"重新上传":"确认上传");
   lv_label_set_text(msg,phase==P::Starting?"正在打开相机":phase==P::Live?"对准题目，保持画面清晰":
     phase==P::Snap?"正在处理照片":phase==P::Frozen?"确认学生和照片后，上传到家庭错题箱":
-    phase==P::Failed?"取景失败或超时，请重试":phase==P::Saved?"已保存，请在加速器错题本确认":
+    phase==P::Failed?photo::failure:phase==P::Saved?"已保存，请在加速器错题本确认":
     phase==P::Full?"待整理已满，请先整理再拍摄":
     phase==P::Retry?"上传未确认，请检查网络和服务":phase==P::Conflict?"档案已变化，请返回刷新":"正在上传，请稍候");
   lv_obj_align(msg,LV_ALIGN_TOP_MID,0,508);

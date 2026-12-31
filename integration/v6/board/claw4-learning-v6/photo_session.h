@@ -14,6 +14,8 @@ inline uint16_t* preview=nullptr;
 inline std::string jpeg, student, today, name;
 inline int64_t revision;
 inline bool page=false;
+// Written by the worker before publishing Failed. Only point to static text.
+inline const char* failure="相机未启动，请重试";
 inline void (*start)()=nullptr;
 inline void clear(){
     std::string().swap(jpeg);
