@@ -37,6 +37,33 @@ int main() {
     assert(assess(sample.data(),96,96,155)==Quality::Good);
     constexpr int w = 1920, h = 1080, dw = 640, dh = 360;
     std::vector<uint16_t> frame(w * h), preview(dw * dh);
+    MotionGrid grid;
+    auto stripes=[&](int shift,int contrast,int base) {
+        for(int y=0;y<h;++y) for(int x=0;x<w;++x)
+            frame[y*w+x]=(base+(((x+shift)/9)%2)*contrast)<<5;
+        return grid.sample(frame.data(),w,h);
+    };
+    assert(!stripes(0,22,10).steady);
+    auto sharp=stripes(0,22,16);
+    assert(sharp.steady && sharp.detail>0);
+    auto moved=stripes(6,22,16);
+    assert(!moved.steady);
+    stripes(6,6,16);
+    auto soft=stripes(6,6,16);
+    assert(soft.steady && sharp.detail>soft.detail);
+    Burst burst;
+    assert(burst.consider(moved));
+    assert(burst.consider(soft));
+    assert(burst.consider(sharp));
+    assert(!burst.done());
+    assert(!burst.consider(soft));
+    assert(burst.done() && burst.best==3 && burst.bestSteady);
+    Burst shake;
+    for(unsigned n=1;n<=7;n++) {
+        assert(!shake.done());
+        assert(shake.consider({n,200,false}));
+    }
+    assert(shake.done() && shake.best==7 && !shake.bestSteady);
     for (size_t i = 0; i < frame.size(); ++i) frame[i] = uint16_t(i * 101);
     const auto original = frame;
     paper.meter(frame.data(),w,h,true);

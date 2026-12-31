@@ -681,6 +681,7 @@ void begin(){
   if(photo::running.exchange(true)) return;
   shown=P::Idle;
   photo::slots.ready=false;
+  memset(photo::preview,0,3*photo::width*photo::height*2);
   frames=sample_at=0;
   Show(main_btn,false);
   Show(retry,false);
@@ -736,9 +737,10 @@ void tick(lv_timer_t* timer){
   lv_label_set_text(mode_text,photo::page?"整页模式":"单题模式");
   lv_label_set_text(main_text,phase==P::Live?"拍照":phase==P::Retry?"重新上传":"确认上传");
   lv_label_set_text(msg,phase==P::Starting?"正在打开相机":phase==P::Live?"对准题目，保持画面清晰":
-    phase==P::Snap?"正在处理照片":phase==P::Frozen && photo::quality==photo::Quality::Dark?"光线太暗，建议补光重拍":
+    phase==P::Snap?"请拿稳，正在选取清晰照片":phase==P::Frozen && photo::quality==photo::Quality::Dark?"光线太暗，建议补光重拍":
+    phase==P::Frozen && photo::quality==photo::Quality::Motion?"画面有移动，建议拿稳重拍":
     phase==P::Frozen && photo::quality==photo::Quality::Glare?"纸面反光，请调整角度重拍":
-    phase==P::Frozen && photo::quality==photo::Quality::LowDetail?"文字可能不清晰，建议靠近并拿稳":
+    phase==P::Frozen && photo::quality==photo::Quality::LowDetail?"文字可能不清晰，建议调整距离重拍":
     phase==P::Frozen?"确认学生和照片后，上传到家庭错题箱":
     phase==P::Failed?photo::failure:phase==P::Saved?"已保存，请在加速器错题本确认":
     phase==P::Full?"待整理已满，请先整理再拍摄":
@@ -778,7 +780,7 @@ void OpenPhoto(){
      runtime->accel.busy() || !runtime->backend_authorized || !lvgl_port_lock(300)) return;
   if(root || !lv_obj_is_visible(host_panel)){lvgl_port_unlock();return;}
   auto size=photo::width*photo::height*2;
-  photo::preview=static_cast<uint16_t*>(heap_caps_calloc(3,size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+  photo::preview=static_cast<uint16_t*>(heap_caps_aligned_alloc(128,3*size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
   if(!photo::preview){
     auto* notice=Label(host_panel,"内存不足，请稍后再试",0,0,kInk,true);
     lv_obj_center(notice);
@@ -799,7 +801,9 @@ void OpenPhoto(){
   pixels.header.stride=photo::width*2;
   pixels.data_size=size; pixels.data=reinterpret_cast<uint8_t*>(photo::preview);
   image=lv_image_create(root); lv_image_set_src(image,&pixels); lv_obj_set_pos(image,40,122);
-  msg=Label(root,"正在打开相机",230,508,kInk);
+  msg=Label(root,"正在打开相机",30,508,kInk);
+  lv_obj_set_width(msg,660);
+  lv_obj_set_style_text_align(msg,LV_TEXT_ALIGN_CENTER,0);
   button(40,582,154,"返回",kLilac);
   retry=button(208,582,156,"重拍",kMint);
   main_btn=button(378,582,302,"拍照",0xFFCF80,&main_text);

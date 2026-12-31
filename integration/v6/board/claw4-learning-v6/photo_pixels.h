@@ -55,7 +55,62 @@ struct PaperTone {
         return red[p>>11]|green[(p>>5)&63]|blue[p&31];
     }
 };
-enum class Quality { Good, Dark, LowDetail, Glare };
+enum class Quality { Good, Dark, LowDetail, Glare, Motion };
+
+// A sparse central grid on unprocessed frames. Compare local contrast rather
+// than absolute luminance so an AE step alone doesn't look like hand shake.
+struct FrameStats { unsigned detail, changed; bool steady; };
+struct MotionGrid {
+    static constexpr int cols=40, rows=24, count=cols*rows;
+    uint8_t last[count]{};
+    int mean=0;
+    bool valid=false;
+    FrameStats sample(const uint16_t* pixels,int w,int h) {
+        uint8_t values[count];
+        int sum=0;
+        unsigned detail=0;
+        for(int j=0;j<rows;++j) {
+            int y=h/10+(2*j+1)*h*4/(10*rows);
+            for(int i=0;i<cols;++i) {
+                int x=w/10+(2*i+1)*w*4/(10*cols);
+                auto p=pixels+y*w+x;
+                auto g=[](uint16_t v){ return int((v>>5)&63); };
+                int v=g(*p);
+                sum+=v;
+                values[j*cols+i]=v;
+                int dx=v-g(p[3]), dy=v-g(p[3*w]);
+                int energy=dx*dx+dy*dy;
+                if(energy>16) detail+=energy>900?900:energy;
+            }
+        }
+        int avg=sum/count;
+        unsigned changed=0;
+        for(int i=0;i<count;++i){
+            int diff=int(values[i])-last[i]-(avg-mean);
+            changed+=diff>4 || diff< -4;
+            last[i]=values[i];
+        }
+        bool steady=valid && changed<=count/25;
+        mean=avg;
+        valid=true;
+        return {detail,changed,steady};
+    }
+};
+struct Burst {
+    unsigned seen=0, stable=0, best=0, score=0;
+    bool bestSteady=false;
+    bool consider(FrameStats f) {
+        ++seen;
+        stable+=f.steady;
+        // Prefer stationary frames, then the strongest text edges.
+        if(best && (bestSteady!=f.steady ? bestSteady : score>=f.detail)) return false;
+        best=seen;
+        bestSteady=f.steady;
+        score=f.detail;
+        return true;
+    }
+    bool done() const { return stable>=3 || seen>=7; }
+};
 inline Quality assess(const uint16_t* preview,int w,int h,int light) {
     if(light<54) return Quality::Dark;
     int strong=0, clipped=0, samples=0;

@@ -2,6 +2,10 @@
 #include "photo_session.h"
 #include "photo_pixels.h"
 #include <driver/jpeg_encode.h>
+#include <driver/ppa.h>
+#include <esp_log.h>
+#include <esp_timer.h>
+#include <cstring>
 namespace photo {
 inline bool encode(uint8_t* pixels,int w,int h) {
     jpeg_encode_engine_cfg_t cfg{};
@@ -22,12 +26,76 @@ inline bool encode(uint8_t* pixels,int w,int h) {
     jpeg_del_encoder_engine(engine);
     return ok;
 }
-inline bool consume(void* addr,size_t len,int w,int h,bool snap, const PaperTone& tone) {
+struct Capture {
+    ppa_client_handle_t client=nullptr;
+    int64_t last=0;
+    MotionGrid grid;
+    Burst burst;
+    void* best=nullptr;
+    Capture() {
+        ppa_client_config_t c{};
+        c.oper_type=PPA_OPERATION_SRM;
+        c.max_pending_trans_num=1;
+        auto rc=ppa_register_client(&c,&client);
+        ESP_LOGI("Claw4V6","CAMERA_DIAGNOSTIC ppa_register=%d",int(rc));
+        if(rc!=ESP_OK) client=nullptr;
+    }
+    ~Capture(){
+        if(client) ppa_unregister_client(client);
+        if(best) heap_caps_free(best);
+    }
+    bool scale(const uint16_t* src,uint16_t* dst) {
+        if(!client) return false;
+        ppa_srm_oper_config_t op{};
+        op.in.buffer=src;
+        op.in.pic_w=op.in.block_w=1920;
+        op.in.pic_h=op.in.block_h=1080;
+        op.in.srm_cm=op.out.srm_cm=PPA_SRM_COLOR_MODE_RGB565;
+        op.out.buffer=dst;
+        op.out.buffer_size=width*height*2;
+        op.out.pic_w=width;
+        op.out.pic_h=height;
+        // P4 has four fractional bits. Center 600 x 337 in the aligned slot.
+        op.scale_x=op.scale_y=5.0f/16;
+        op.out.block_offset_x=20;
+        op.out.block_offset_y=11;
+        op.rotation_angle=PPA_SRM_ROTATION_ANGLE_180;
+        // Do not return the V4L2 buffer until DMA has finished reading it.
+        op.mode=PPA_TRANS_MODE_BLOCKING;
+        auto rc=ppa_do_scale_rotate_mirror(client,&op);
+        if(rc==ESP_OK) return true;
+        ESP_LOGW("Claw4V6","CAMERA_DIAGNOSTIC ppa_fallback=%d",int(rc));
+        ppa_unregister_client(client);
+        client=nullptr;
+        return false;
+    }
+    bool select(void*& addr,size_t bytes,int w,int h) {
+        if(!burst.seen && heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>bytes+3*limit)
+            best=heap_caps_aligned_alloc(128,bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+        auto stats=grid.sample(static_cast<const uint16_t*>(addr),w,h);
+        if(burst.consider(stats) && best) std::memcpy(best,addr,bytes);
+        if(best && !burst.done()) return false;
+        if(best) addr=best;
+        ESP_LOGI("Claw4V6","CAMERA_DIAGNOSTIC burst=%u stable=%u selected=%u detail=%u",
+                 burst.seen,burst.stable,burst.best,burst.score);
+        return true;
+    }
+};
+inline bool consume(Capture& cap,void* addr,size_t len,int w,int h,bool snap, const PaperTone& tone) {
     if(!preview || !addr || len<size_t(w)*h*2) return false;
     auto* src=static_cast<uint16_t*>(addr);
     auto* target=preview+slots.writer*width*height;
-    renderPreview(src,w,h,target,width,height,tone);
-    if(snap) quality=assess(target,width,height,tone.light);
+    if(!snap) {
+        auto now=esp_timer_get_time();
+        if(cap.last && now-cap.last<55000) return false;
+        cap.last=now;
+        cap.grid.sample(src,w,h);
+    }
+    if(snap || !cap.scale(src,target)) renderPreview(src,w,h,target,width,height,tone);
+    if(snap) {
+        quality=assess(target,width,height,tone.light);
+        if(!cap.burst.bestSteady && quality==Quality::Good) quality=Quality::Motion;
+    }
     {
         std::lock_guard guard(preview_lock);
         slots.publish();

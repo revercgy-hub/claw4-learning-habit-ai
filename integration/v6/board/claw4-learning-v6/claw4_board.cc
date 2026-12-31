@@ -887,6 +887,7 @@ class Claw4Board final : public WifiBoard {
                 const int ae_result=ioctl(fd,VIDIOC_S_EXT_CTRLS,&settings);
                 ESP_LOGI("Claw4V6","CAMERA_DIAGNOSTIC exposure=%d",ae_result==0?int(ae.value):0);
                 photo::PaperTone tone;
+                photo::Capture capture;
                 unsigned frame_no=0;
                 int warmup=8;
                 int dropped=0;
@@ -922,8 +923,13 @@ class Claw4Board final : public WifiBoard {
                         if(photo::phase==photo::Phase::Starting)
                             ESP_LOGI("Claw4V6","CAMERA_DIAGNOSTIC preview_ready=1");
                         bool snap=photo::phase==photo::Phase::Snap;
+                        void* source=buffers[frame.index].address;
+                        if(snap && !capture.select(source,kMaxFrameBytes,pix.width,pix.height)){
+                            if(ioctl(fd,VIDIOC_QBUF,&frame)!=0){capture_error=errno;failed_stage="requeue";break;}
+                            continue;
+                        }
                         if(snap || frame_no++%12==0){
-                            tone.meter(static_cast<const uint16_t*>(buffers[frame.index].address),
+                            tone.meter(static_cast<const uint16_t*>(source),
                                        pix.width,pix.height,snap);
                             const int next=tone.exposure(ae.value);
                             if(!snap && ae_result==0 && next!=ae.value){
@@ -945,7 +951,7 @@ class Claw4Board final : public WifiBoard {
                             }
                             streaming=false;
                         }
-                        captured=photo::consume(buffers[frame.index].address,frame.bytesused,
+                        captured=photo::consume(capture,source,frame.bytesused,
                                                 pix.width,pix.height,snap,tone);
                         if(captured || snap){
                             if(!captured){
