@@ -1,0 +1,13 @@
+{
+  "sha256": "47fa3a07725cac32e6fcc4135595cd48f89131d8b752d5050eb9b3826968d0a9",
+  "size": 7979920,
+  "offset": "0x200000",
+  "protected_matches": 7,
+  "firmware": "cd73c3f",
+  "date": "2026-12-31",
+  "verification": "ROM device MD5",
+  "boot_elf_prefix": "438c72823",
+  "family_bound": true,
+  "accelerator_http": 200,
+  "camera_acceptance": "pending"
+}
